@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Shell xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+       xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+       xmlns:views="clr-namespace:ExpenseApp.UI.Views"
+       x:Class="ExpenseApp.UI.AppShell"
+       Title="ExpenseApp">
+
+    <!-- MainPage è l'unica ShellContent "di primo livello": AddExpensePage e
+         AnalyticsPage sono raggiunte via navigazione modale/push (Shell.GoToAsync),
+         registrate come route in AppShell.xaml.cs tramite RegisterRoute, non come
+         voci di tab bar. -->
+    <ShellContent Title="Spese"
+                  ContentTemplate="{DataTemplate views:MainPage}"
+                  Route="MainPage" />
+
+</Shell>

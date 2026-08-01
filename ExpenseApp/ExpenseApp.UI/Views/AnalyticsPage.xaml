@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:ExpenseApp.UI.ViewModels"
+             xmlns:lvc="clr-namespace:LiveChartsCore.SkiaSharpView.Maui;assembly=LiveChartsCore.SkiaSharpView.Maui"
+             x:Class="ExpenseApp.UI.Views.AnalyticsPage"
+             x:DataType="vm:AnalyticsViewModel"
+             Title="{Binding Title}">
+
+    <ScrollView>
+        <VerticalStackLayout Padding="16" Spacing="16">
+
+            <!-- Selettore anno + totale annuale -->
+            <Grid ColumnDefinitions="Auto,*,Auto" VerticalOptions="Center">
+                <Button Grid.Column="0" Text="◀" Command="{Binding PreviousYearCommand}" />
+                <Label Grid.Column="1"
+                       Text="{Binding SelectedYear}"
+                       FontSize="20"
+                       FontAttributes="Bold"
+                       HorizontalOptions="Center" />
+                <Button Grid.Column="2" Text="▶" Command="{Binding NextYearCommand}" />
+            </Grid>
+
+            <Label Text="{Binding TotalForSelectedYear, StringFormat='Totale anno: {0:C}'}" HorizontalOptions="Center" />
+
+            <!-- Grafico a colonne impilate: SOLO dati letti da MonthlySummaries -->
+            <lvc:CartesianChart Series="{Binding YearlySeries}"
+                                 XAxes="{Binding XAxes}"
+                                 HeightRequest="260" />
+
+            <BoxView HeightRequest="1" Color="LightGray" />
+
+            <Label Text="Ripartizione mensile" FontAttributes="Bold" FontSize="16" />
+
+            <Grid ColumnDefinitions="Auto,*,Auto" VerticalOptions="Center">
+                <Button Grid.Column="0" Text="◀" Command="{Binding PreviousMonthCommand}" />
+                <Label Grid.Column="1"
+                       Text="{Binding SelectedMonth, StringFormat='Mese {0}'}"
+                       FontSize="16"
+                       HorizontalOptions="Center" />
+                <Button Grid.Column="2" Text="▶" Command="{Binding NextMonthCommand}" />
+            </Grid>
+
+            <Label Text="{Binding TotalForSelectedMonth, StringFormat='Totale mese: {0:C}'}" HorizontalOptions="Center" />
+
+            <lvc:PieChart Series="{Binding MonthlyBreakdownSeries}"
+                          HeightRequest="260" />
+
+            <ActivityIndicator IsRunning="{Binding IsBusy}" IsVisible="{Binding IsBusy}" />
+
+        </VerticalStackLayout>
+    </ScrollView>
+
+</ContentPage>

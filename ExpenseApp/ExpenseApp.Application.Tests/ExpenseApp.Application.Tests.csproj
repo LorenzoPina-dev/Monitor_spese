@@ -1,0 +1,65 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Application e Infrastructure multi-targettano solo piattaforme MAUI (Android/iOS/
+         MacCatalyst/Windows): un progetto di test net8.0 "puro" non potrebbe referenziarli
+         (TFM incompatibile). Scegliamo net8.0-windows10.0.19041.0 come piattaforma di test:
+         è quella che permette di eseguire `dotnet test`/Test Explorer di Visual Studio
+         direttamente sulla macchina di sviluppo Windows, senza bisogno di un emulatore
+         Android o di un dispositivo iOS solo per validare la logica applicativa.
+         Richiede il workload .NET MAUI (o quantomeno .NET MAUI per Windows) installato:
+         lo stesso già necessario per compilare ExpenseApp.UI. -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseMaui>true</UseMaui>
+    <SingleProject>false</SingleProject>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="FluentAssertions" Version="8.10.0" />
+    <PackageReference Include="coverlet.collector" Version="10.0.1">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+
+    <!-- Necessario esplicitamente per SqlCipherEncryptionTests: la variante SQLite3 Multiple Ciphers
+         del provider nativo (migrata da SQLitePCLRaw.bundle_e_sqlcipher, deprecato), per verificare
+         la cifratura AES-256 reale a livello di file con lo schema SQLCipher, indipendentemente da
+         SecureStorage (non disponibile in un host di test). -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3mc" Version="2.1.11" />
+
+    <!-- .Core (non la variante completa "Microsoft.EntityFrameworkCore.Sqlite"): quest'ultima porta con
+         se' come dipendenza DIRETTA il bundle nativo "in chiaro" SQLitePCLRaw.bundle_e_sqlite3, che
+         Microsoft.Data.Sqlite auto-inizializza in automatico alla prima connessione aperta in questo
+         processo di test — entrando in conflitto con bundle_e_sqlite3mc sopra e causando il fallimento
+         di SqlCipherEncryptionTests ("the native SQLite library 'e_sqlite3' doesn't support encryption")
+         ogni volta che un ALTRO test class (es. ExpenseServiceTests, eseguito in parallelo da xUnit)
+         apre una connessione non cifrata PRIMA che SqlCipherInitializer.EnsureInitialized() giri. Con
+         .Core, l'unico provider nativo nel grafo delle dipendenze resta bundle_e_sqlite3mc: vedi la
+         chiamata esplicita a SqlCipherInitializer.EnsureInitialized() in SqliteTestDatabase, ora
+         indispensabile per QUALSIASI test (anche quelli non cifrati), non solo per quelli di sicurezza. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite.Core" Version="10.0.10" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ExpenseApp.Domain\ExpenseApp.Domain.csproj" />
+    <ProjectReference Include="..\ExpenseApp.Infrastructure\ExpenseApp.Infrastructure.csproj" />
+    <ProjectReference Include="..\ExpenseApp.Application\ExpenseApp.Application.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.90" />
+  </ItemGroup>
+
+</Project>

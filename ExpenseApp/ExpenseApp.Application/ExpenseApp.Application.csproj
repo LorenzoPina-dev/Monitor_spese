@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- L'Application Layer, in una Clean Architecture "da manuale", dovrebbe restare
+         del tutto agnostico rispetto all'infrastruttura (dipendere solo da interfacce
+         definite al proprio interno, implementate poi da Infrastructure).
+         In questo progetto adottiamo però lo stesso compromesso pragmatico già scelto
+         nella Fase 2: AppDbContext mappa direttamente le entità di Domain (niente
+         modello di persistenza duplicato) ed espone un IAppDbContextFactory pensato
+         esplicitamente per essere consumato "on-demand" da servizi applicativi
+         (vedi commento XML su AppDbContextFactory: unit-of-work per operazione).
+         Referenziare Infrastructure da qui è quindi una scelta consapevole di design,
+         non una violazione accidentale: i Services di questo layer non conoscono MAI
+         dettagli di SQLCipher/SecureStorage, solo l'astrazione IAppDbContextFactory.
+         Di conseguenza deve multi-targettare le stesse piattaforme MAUI di Infrastructure:
+         un progetto net8.0 "puro" non può referenziare un progetto targettizzato solo
+         su net8.0-android/ios/maccatalyst/windows. -->
+    <TargetFrameworks>net10.0-android;net10.0-ios;net10.0-maccatalyst</TargetFrameworks>
+    <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">$(TargetFrameworks);net10.0-windows10.0.19041.0</TargetFrameworks>
+    <UseMaui>true</UseMaui>
+    <SingleProject>false</SingleProject>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>ExpenseApp.Application</RootNamespace>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Necessario per le estensioni LINQ asincrone (ToListAsync, CountAsync, SumAsync, ...)
+         usate nei Services. Arriverebbe anche transitivamente da Infrastructure, ma la
+         referenziamo esplicitamente per chiarezza e per non dipendere da dettagli
+         transitivi di un altro progetto.
+         .Core, NON "Microsoft.EntityFrameworkCore.Sqlite": quest'ultima porta con se', in modo
+         transitivo, SQLitePCLRaw.bundle_e_sqlite3 (il bundle SQLite "in chiaro", non cifrato).
+         Quando l'app finale (ExpenseApp.UI) combina il grafo di dipendenze di QUESTO progetto
+         con quello di ExpenseApp.Infrastructure (che referenzia invece SQLitePCLRaw.bundle_e_sqlite3mc,
+         cifrato), i due bundle nativi entrerebbero in conflitto per la registrazione del provider
+         SQLitePCLRaw, con il rischio concreto che il database venga aperto con l'engine sbagliato
+         (non cifrato) a runtime, silenziosamente. .Core espone le sole API EF Core/ADO.NET, senza
+         portare alcun bundle nativo: il provider corretto (SQLite3 Multiple Ciphers) viene fornito
+         un'unica volta, da ExpenseApp.Infrastructure. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite.Core" Version="10.0.10" />
+
+    <!-- RIMOSSI: SQLitePCLRaw.lib.e_sqlite3 / .android / .ios. Ridondanti: arrivano già
+         transitivamente da ExpenseApp.Infrastructure tramite SQLitePCLRaw.bundle_e_sqlite3mc,
+         e referenziarli di nuovo qui (con versioni disallineate: 3.53.3 non è nemmeno una
+         versione reale della famiglia SQLitePCLRaw, che segue lo schema 2.1.x) causava un
+         conflitto di risoluzione NuGet. -->
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ExpenseApp.Domain\ExpenseApp.Domain.csproj" />
+    <ProjectReference Include="..\ExpenseApp.Infrastructure\ExpenseApp.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.90" />
+  </ItemGroup>
+
+</Project>

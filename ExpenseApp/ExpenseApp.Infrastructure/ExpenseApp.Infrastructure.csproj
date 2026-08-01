@@ -1,0 +1,88 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- A differenza del Domain Layer, l'Infrastructure Layer deve multi-targettare
+         le piattaforme MAUI: usa direttamente Microsoft.Maui.Storage.SecureStorage
+         (Keychain su iOS, Keystore su Android) e Microsoft.Maui.Storage.FileSystem
+         per il percorso del DB, API che richiedono le implementazioni platform-specific
+         fornite dal workload MAUI (non disponibili in una class library net8.0 "pura"). -->
+    <TargetFrameworks>net10.0-android;net10.0-ios;net10.0-maccatalyst</TargetFrameworks>
+    <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">$(TargetFrameworks);net10.0-windows10.0.19041.0</TargetFrameworks>
+    <UseMaui>true</UseMaui>
+    <SingleProject>false</SingleProject>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>ExpenseApp.Infrastructure</RootNamespace>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Microsoft.EntityFrameworkCore.Sqlite.Core (NON la variante completa "Microsoft.EntityFrameworkCore.Sqlite"):
+         quest'ultima porta con se', come dipendenza DIRETTA e SEMPRE auto-inizializzata da
+         Microsoft.Data.Sqlite, il bundle nativo "in chiaro" SQLitePCLRaw.bundle_e_sqlite3 (che a sua
+         volta e' la fonte della dipendenza transitiva vulnerabile SQLitePCLRaw.lib.e_sqlite3 2.1.11,
+         NU1903/GHSA-2m69-gcr7-jv3q). Questo bundle "plain" entra in conflitto DIRETTO con
+         SQLitePCLRaw.bundle_e_sqlite3mc referenziato sotto: qualunque connessione SQLite aperta prima
+         di SqlCipherInitializer.EnsureInitialized() (es. in test che non passano da Infrastructure)
+         blocca il provider sull'engine plain per l'intero processo, facendo fallire ogni apertura
+         cifrata con "the native SQLite library 'e_sqlite3' doesn't support encryption". La variante
+         .Core non porta ALCUN bundle native di default: l'unico provider nativo nel grafo delle
+         dipendenze resta quindi bundle_e_sqlite3mc, e viene inizializzato esplicitamente da
+         SqlCipherInitializer.EnsureInitialized() sopra, senza alcuna ambiguita' possibile.
+         Rif.: https://learn.microsoft.com/dotnet/standard/data/sqlite/custom-versions -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite.Core" Version="10.0.10" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.10">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+
+    <!-- Sostituisce il motore SQLite standard con SQLite3 Multiple Ciphers (utelle/SQLite3MultipleCiphers),
+         mantenendo però intatta l'API di Microsoft.Data.Sqlite/EF Core: nessun codice applicativo deve
+         cambiare per ottenere il DB cifrato.
+         MIGRAZIONE da SQLitePCLRaw.bundle_e_sqlcipher (deprecato dal maintainer a partire dalla
+         release 3.0 di SQLitePCLRaw: build SQLCipher gratuite non più distribuite/mantenute).
+         SQLite3MC è open source, gratuito, cross-platform, e supporta anche lo schema di cifratura
+         SQLCipher stesso (AES-256) come una delle sue "cipher scheme" selezionabili: legge/scrive
+         quindi lo STESSO formato file già in uso, nessuna migrazione dei database esistenti richiesta.
+         Lo schema va però selezionato esplicitamente per connessione (cipher=sqlcipher&legacy=4 nella
+         connection string, vedi SqliteConnectionFactory/SqliteTestDatabase), perché con SQLite3MC
+         SQLCipher non è più lo schema di default.
+         Rif: https://github.com/ericsink/SQLitePCL.raw/wiki/SQLite-encryption-options-for-use-with-SQLitePCLRaw -->
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3mc" Version="2.1.11" />
+
+    <!-- FIX: a partire da .NET 8, <UseMaui>true</UseMaui> da solo NON aggiunge più
+         automaticamente il riferimento NuGet a Microsoft.Maui.Controls/Essentials in
+         un progetto libreria come questo (comportamento cambiato rispetto alle
+         versioni precedenti, segnalato dal warning ufficiale MA002 di Microsoft).
+         Senza questo PackageReference esplicito, il compilatore non trova affatto
+         Microsoft.Maui.Storage (SecureStorage/FileSystem), con errore CS0234. La
+         versione DEVE essere 10.0.90 (non 10.0.20, il numero suggerito dal warning
+         MA002/dal manifest del workload): 10.0.90 è la release out-of-band più recente
+         della stessa major realmente risolta da NuGet nel grafo delle dipendenze di
+         tutti i progetti che referenziano Infrastructure. Non riportarla a 10.0.20:
+         causerebbe NU1605 (downgrade) in Application/UI/tutti i progetti di test. -->
+    <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.90" />
+
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.10" />
+
+    <!-- RIMOSSI: SQLitePCLRaw.lib.e_sqlite3 / .android / .ios sono ridondanti e in conflitto con
+         SQLitePCLRaw.bundle_e_sqlite3mc sopra: quest'ultimo include già il motore nativo e il
+         provider per tutte le piattaforme (incluse le build native Android/iOS di SQLite3MC).
+         Referenziare ANCHE i pacchetti lib.e_sqlite3 (motore SQLite non cifrato, di una famiglia
+         di pacchetti diversa) causa lo stesso tipo di conflitto di risoluzione NuGet già visto in
+         precedenza con bundle_e_sqlcipher, impedendo al compilatore di trovare il provider corretto. -->
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ExpenseApp.Domain\ExpenseApp.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Consente a SecurityServicePassphraseRecoveryTests di usare il costruttore
+         interno di SecurityService (quello con databaseFileAlreadyExists iniettabile),
+         necessario per testare il fix di TESTING.md §2.3 senza dipendere da
+         Microsoft.Maui.Storage.FileSystem in un host XUnit headless. -->
+    <InternalsVisibleTo Include="ExpenseApp.Application.Tests" />
+  </ItemGroup>
+
+</Project>

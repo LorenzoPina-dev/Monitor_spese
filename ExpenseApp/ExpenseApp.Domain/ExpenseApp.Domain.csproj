@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Il Domain Layer è una class library pura .NET 8, senza alcuna dipendenza
+         da MAUI, EF Core o altri framework: deve poter essere referenziata e
+         testata (unit test) senza portarsi dietro nulla del mondo mobile/DB. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>ExpenseApp.Domain</RootNamespace>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+</Project>

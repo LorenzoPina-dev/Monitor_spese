@@ -1,0 +1,107 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0-android;net10.0-ios;net10.0-maccatalyst</TargetFrameworks>
+    <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">$(TargetFrameworks);net10.0-windows10.0.19041.0</TargetFrameworks>
+
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ExpenseApp.UI</RootNamespace>
+    <UseMaui>true</UseMaui>
+    <SingleProject>true</SingleProject>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+
+    <ApplicationTitle>ExpenseApp</ApplicationTitle>
+    <ApplicationId>com.expenseapp.tracker</ApplicationId>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
+
+    <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">15.0</SupportedOSPlatformVersion>
+    <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">15.0</SupportedOSPlatformVersion>
+    <!-- .NET 10: il default dei nuovi progetti è API 24 (Nougat), non più 21 (Lollipop),
+         per evitare crash a runtime da "desugaring" con i default method Java. API 21
+         resta supportata dal workload ma non è più raccomandata. -->
+    <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
+    <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</SupportedOSPlatformVersion>
+    <TargetPlatformMinVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</TargetPlatformMinVersion>
+
+    <!-- Necessario esplicitamente (a differenza di Platforms\Android\AndroidManifest.xml,
+         che viene rilevato per convenzione): registra il manifest per il DPI awareness
+         e il supporto ai percorsi lunghi dell'eseguibile Windows generato. -->
+    <ApplicationManifest Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">Platforms\Windows\app.manifest</ApplicationManifest>
+
+    <!-- Questo progetto ha OutputType=Exe: a differenza delle class library (es. Infrastructure),
+         il Windows App SDK (referenziato transitivamente da Microsoft.Maui.Controls per il TFM
+         net10.0-windows) inietta qui un auto-initializer (classe AutoInitialize, ModuleInitializer)
+         nell'assembly compilato ExpenseApp.UI.dll. Quando ExpenseApp.UI.Tests referenzia questo
+         progetto e lo carica nel proprio test host (un eseguibile senza identita' di pacchetto),
+         quel ModuleInitializer va in errore con COMException 0x80040154 (REGDB_E_CLASSNOTREG),
+         mandando in TypeInitializationException ogni test che tocca un tipo Microsoft.Maui.Controls.
+         Disattivarlo qui e' sicuro: l'app viene distribuita pacchettizzata via MSIX (vedi
+         Platforms\Windows\Package.appxmanifest), quindi ha gia' identita' di pacchetto a runtime e
+         non dipende dal bootstrapper del Windows App SDK per risolvere il framework package.
+         Rif: https://learn.microsoft.com/windows/apps/windows-app-sdk/use-windows-app-sdk-run-time -->
+    <WindowsAppSdkBootstrapInitialize Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">false</WindowsAppSdkBootstrapInitialize>
+
+    <!-- CORREZIONE: la classe che va davvero in errore nel test host (vedi stack trace dei test
+         falliti: Microsoft.Windows.ApplicationModel.WindowsAppRuntime.DeploymentManagerCS.AutoInitialize
+         / DeploymentInitializeOptions) NON e' il Bootstrapper (proprieta' sopra), ma il Deployment
+         Manager: un secondo auto-initializer, distinto e indipendente, controllato dalla proprieta'
+         WindowsAppSdkDeploymentManagerInitialize (default true quando WindowsPackageType=MSIX su un
+         progetto Exe). E' questo che va disattivato per evitare la COMException 0x80040154
+         (REGDB_E_CLASSNOTREG) nel test host, che non ha identita' di pacchetto.
+         Rif: https://learn.microsoft.com/windows/apps/windows-app-sdk/deploy-packaged-apps
+         ("The default value of the Visual Studio property <WindowsAppSdkDeploymentManagerInitialize> is true") -->
+    <WindowsAppSdkDeploymentManagerInitialize Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">false</WindowsAppSdkDeploymentManagerInitialize>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- App Icon e Splash Screen: file segnaposto in Resources/AppIcon e Resources/Splash.
+         Da sostituire con gli asset grafici definitivi del brand prima del rilascio;
+         non sono parte della logica architetturale richiesta in questo esercizio. -->
+    <MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.svg" Color="#512BD4" />
+    <MauiSplashScreen Include="Resources\Splash\splash.svg" Color="#512BD4" BaseSize="128,128" />
+
+    <MauiImage Include="Resources\Images\*" />
+    <MauiFont Include="Resources\Fonts\*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- MVVM: sorgenti generativi [ObservableProperty] / [RelayCommand], niente
+         boilerplate INotifyPropertyChanged/ICommand scritto a mano nei ViewModel. -->
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+
+    <!-- Grafici: usati esclusivamente da AnalyticsViewModel, alimentati SOLO dai DTO
+         di IAnalyticsService (mai da query dirette su Expenses). Versione stabile
+         (la precedente 2.0.0-rc4.5 esponeva un'API di registrazione, UseLiveCharts(),
+         non più presente: l'API corrente è UseSkiaSharp(true), vedi MauiProgram.cs). -->
+    <PackageReference Include="LiveChartsCore.SkiaSharpView.Maui" Version="2.0.5" />
+
+    <!-- Necessario esplicitamente: come per Microsoft.Maui.Controls in Infrastructure,
+         UseMaui=true da solo non aggiunge più il logger di debug (builder.Logging.AddDebug()
+         in MauiProgram.cs), causando altrimenti CS1061. -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.10" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
+
+    <!-- RIMOSSI: SQLitePCLRaw.lib.e_sqlite3 / .android / .ios. Ridondanti: il motore SQLite
+         arriva già da ExpenseApp.Infrastructure (bundle_e_sqlite3mc, dopo la migrazione da
+         bundle_e_sqlcipher) tramite ProjectReference. -->
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ExpenseApp.Domain\ExpenseApp.Domain.csproj" />
+    <ProjectReference Include="..\ExpenseApp.Application\ExpenseApp.Application.csproj" />
+    <ProjectReference Include="..\ExpenseApp.Infrastructure\ExpenseApp.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Include (non Update): questi progetti non hanno un altro <PackageReference Include>
+         per lo stesso pacchetto, quindi "Update" non avrebbe alcun effetto e lascerebbe
+         attivo il riferimento implicito dell'SDK a una versione inferiore (10.0.20),
+         causando NU1605 contro Infrastructure che richiede 10.0.90. -->
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="10.0.90" />
+    <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.90" />
+  </ItemGroup>
+
+</Project>

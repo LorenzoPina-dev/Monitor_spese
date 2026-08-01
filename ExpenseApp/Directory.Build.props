@@ -1,0 +1,12 @@
+<Project>
+
+  <!--
+    Storico: fino a luglio 2026 questo file disattivava CheckEolWorkloads per poter
+    compilare i TFM net8.0-android/ios/maccatalyst con un .NET SDK 10.x più recente
+    (workaround per l'errore NETSDK1202). Con la migrazione dell'intera solution a
+    net10.0-* (coerente con l'SDK 10.0.302 e i workload MAUI 10.0.20 installati), il
+    workaround non serve più: i progetti targettizzano ora la stessa major version
+    dell'SDK installato.
+  -->
+
+</Project>

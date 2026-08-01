@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:ExpenseApp.UI.ViewModels"
+             xmlns:dto="clr-namespace:ExpenseApp.Application.DTOs;assembly=ExpenseApp.Application"
+             xmlns:conv="clr-namespace:ExpenseApp.UI.Converters"
+             x:Class="ExpenseApp.UI.Views.AddExpensePage"
+             x:DataType="vm:AddExpenseViewModel"
+             Title="{Binding Title}">
+
+    <ContentPage.Resources>
+        <conv:StringToBoolConverter x:Key="StringToBoolConverter" />
+        <conv:InverseBoolConverter x:Key="InverseBoolConverter" />
+    </ContentPage.Resources>
+
+    <ScrollView>
+        <VerticalStackLayout Padding="16" Spacing="12">
+
+            <Label Text="{Binding ErrorMessage}"
+                   TextColor="Red"
+                   IsVisible="{Binding ErrorMessage, Converter={StaticResource StringToBoolConverter}}" />
+
+            <Label Text="Importo (€)" FontAttributes="Bold" />
+            <Entry Text="{Binding Amount}" Keyboard="Numeric" Placeholder="0.00" />
+
+            <Label Text="Titolo" FontAttributes="Bold" />
+            <Entry Text="{Binding ExpenseTitle}" Placeholder="Es. Spesa supermercato" />
+
+            <Label Text="Descrizione (opzionale)" FontAttributes="Bold" />
+            <Editor Text="{Binding Description}" AutoSize="TextChanges" />
+
+            <Label Text="Data" FontAttributes="Bold" />
+            <DatePicker Date="{Binding Date}" Format="dd/MM/yyyy" />
+
+            <Label Text="Categoria" FontAttributes="Bold" />
+            <Picker ItemsSource="{Binding Categories}"
+                    SelectedItem="{Binding SelectedCategory}">
+                <Picker.ItemDisplayBinding>
+                    <Binding Path="Name" x:DataType="dto:CategoryDto" />
+                </Picker.ItemDisplayBinding>
+            </Picker>
+
+            <ActivityIndicator IsRunning="{Binding IsBusy}" IsVisible="{Binding IsBusy}" />
+
+            <HorizontalStackLayout Spacing="12" HorizontalOptions="End">
+                <Button Text="Annulla" Command="{Binding CancelCommand}" />
+                <Button Text="Salva" Command="{Binding SaveCommand}" IsEnabled="{Binding IsBusy, Converter={StaticResource InverseBoolConverter}}" />
+            </HorizontalStackLayout>
+
+        </VerticalStackLayout>
+    </ScrollView>
+
+</ContentPage>

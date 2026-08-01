@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:ExpenseApp.UI.ViewModels"
+             xmlns:dto="clr-namespace:ExpenseApp.Application.DTOs;assembly=ExpenseApp.Application"
+             xmlns:conv="clr-namespace:ExpenseApp.UI.Converters"
+             x:Class="ExpenseApp.UI.Views.MainPage"
+             x:DataType="vm:MainViewModel"
+             Title="{Binding Title}">
+
+    <ContentPage.Resources>
+        <conv:HexColorToColorConverter x:Key="HexColorToColorConverter" />
+        <conv:StringToBoolConverter x:Key="StringToBoolConverter" />
+    </ContentPage.Resources>
+
+    <ContentPage.ToolbarItems>
+        <ToolbarItem Text="Grafici" Command="{Binding NavigateToAnalyticsCommand}" />
+        <ToolbarItem Text="+ Nuova" Command="{Binding NavigateToAddExpenseCommand}" />
+    </ContentPage.ToolbarItems>
+
+    <Grid RowDefinitions="Auto,Auto,*" Padding="16" RowSpacing="8">
+
+        <VerticalStackLayout Grid.Row="0" Spacing="8">
+            <Label Text="{Binding ErrorMessage}"
+                   TextColor="Red"
+                   IsVisible="{Binding ErrorMessage, Converter={StaticResource StringToBoolConverter}}" />
+
+            <!-- Filtro: testo libero + categoria. La ricerca parte solo al tap su "Filtra"
+                 (non ad ogni carattere/selezione), vedi ApplyFilterCommand in MainViewModel. -->
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <Entry Grid.Column="0"
+                       Text="{Binding SearchText}"
+                       Placeholder="Cerca per titolo o descrizione..."
+                       ReturnCommand="{Binding ApplyFilterCommand}" />
+                <Button Grid.Column="1" Text="Filtra" Command="{Binding ApplyFilterCommand}" />
+            </Grid>
+
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <Picker Grid.Column="0"
+                        Title="Tutte le categorie"
+                        ItemsSource="{Binding FilterCategories}"
+                        SelectedItem="{Binding SelectedFilterCategory}">
+                    <Picker.ItemDisplayBinding>
+                        <Binding Path="Name" x:DataType="dto:CategoryDto" />
+                    </Picker.ItemDisplayBinding>
+                </Picker>
+                <Button Grid.Column="1" Text="Azzera filtro" Command="{Binding ClearFilterCommand}" />
+            </Grid>
+        </VerticalStackLayout>
+
+        <RefreshView Grid.Row="2"
+                     IsRefreshing="{Binding IsRefreshing}"
+                     Command="{Binding RefreshCommand}">
+
+            <CollectionView ItemsSource="{Binding Expenses}"
+                             RemainingItemsThreshold="5"
+                             RemainingItemsThresholdReachedCommand="{Binding LoadMoreCommand}">
+
+                <CollectionView.ItemTemplate>
+                    <DataTemplate x:DataType="dto:ExpenseDto">
+                        <Grid Padding="8" ColumnDefinitions="8,*,Auto" ColumnSpacing="12">
+                            <BoxView Grid.Column="0"
+                                     Color="{Binding CategoryColorHex, Converter={StaticResource HexColorToColorConverter}}"
+                                     CornerRadius="4" />
+
+                            <VerticalStackLayout Grid.Column="1" Spacing="2">
+                                <Label Text="{Binding Title}" FontAttributes="Bold" />
+                                <Label Text="{Binding CategoryName}" FontSize="12" TextColor="Gray" />
+                                <Label Text="{Binding Date, StringFormat='{0:dd/MM/yyyy}'}" FontSize="12" TextColor="Gray" />
+                            </VerticalStackLayout>
+
+                            <Label Grid.Column="2"
+                                   Text="{Binding Amount, StringFormat='{0:C}'}"
+                                   VerticalOptions="Center"
+                                   FontAttributes="Bold" />
+
+                            <Grid.GestureRecognizers>
+                                <TapGestureRecognizer
+                                    Command="{Binding Source={RelativeSource AncestorType={x:Type vm:MainViewModel}}, Path=EditExpenseCommand}"
+                                    CommandParameter="{Binding .}" />
+                            </Grid.GestureRecognizers>
+                        </Grid>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+        </RefreshView>
+
+        <ActivityIndicator Grid.Row="2"
+                            IsRunning="{Binding IsBusy}"
+                            IsVisible="{Binding IsBusy}"
+                            VerticalOptions="Center"
+                            HorizontalOptions="Center" />
+    </Grid>
+
+</ContentPage>

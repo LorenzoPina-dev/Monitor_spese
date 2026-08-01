@@ -1,0 +1,90 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseMaui>true</UseMaui>
+    <SingleProject>false</SingleProject>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+
+    <!-- Il progetto di test .NET produce un eseguibile (necessario per l'host xUnit/dotnet test).
+         Il Windows App SDK, referenziato transitivamente da Microsoft.Maui.Controls per il TFM
+         net10.0-windows, avvia automaticamente il suo bootstrapper COM (WindowsAppSdkBootstrapInitialize)
+         in QUALSIASI eseguibile: nel test host, che non e' un'app pacchettizzata/con identita' di
+         pacchetto, questa attivazione fallisce con COMException 0x80040154 (REGDB_E_CLASSNOTREG),
+         mandando in errore ogni test che tocca un tipo Microsoft.Maui.Controls (System.TypeInitializationException
+         su '<Module>'). Disattivarlo qui e' sicuro: i test sui ViewModel non usano funzionalita' reali
+         del Windows App SDK (notifiche, finestre, ecc.), solo i tipi MAUI/CommunityToolkit.Mvvm.
+         Rif: https://learn.microsoft.com/windows/apps/windows-app-sdk/use-windows-app-sdk-run-time -->
+    <WindowsAppSdkBootstrapInitialize>false</WindowsAppSdkBootstrapInitialize>
+
+    <!-- CORREZIONE: WindowsAppSdkBootstrapInitialize=false (sopra) disattiva solo il Bootstrapper
+         (namespace DynamicDependency.BootstrapCS.AutoInitialize). Lo stack trace reale dei test
+         falliti mostra pero' una classe diversa: Microsoft.Windows.ApplicationModel.WindowsAppRuntime.
+         DeploymentManagerCS.AutoInitialize / DeploymentInitializeOptions: il Deployment Manager, un
+         secondo auto-initializer indipendente, controllato dalla propria proprieta'
+         WindowsAppSdkDeploymentManagerInitialize (default true). E' questo il vero responsabile della
+         COMException 0x80040154 (REGDB_E_CLASSNOTREG) nel test host, che non ha identita' di pacchetto.
+         Rif: https://learn.microsoft.com/windows/apps/windows-app-sdk/deploy-packaged-apps -->
+    <WindowsAppSdkDeploymentManagerInitialize>false</WindowsAppSdkDeploymentManagerInitialize>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="FluentAssertions" Version="8.10.0" />
+    <PackageReference Include="coverlet.collector" Version="10.0.1">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <!-- .Core, non "Microsoft.EntityFrameworkCore.Sqlite": quest'ultima porterebbe con se' il bundle
+         nativo "in chiaro" SQLitePCLRaw.bundle_e_sqlite3, auto-inizializzato da Microsoft.Data.Sqlite
+         alla prima connessione aperta nel processo di test — in conflitto con SQLitePCLRaw.bundle_e_sqlite3mc
+         (usato via ProjectReference a ExpenseApp.Infrastructure) e causa dello stesso fallimento visto in
+         ExpenseApp.Application.Tests ("the native SQLite library 'e_sqlite3' doesn't support encryption").
+         RIMOSSO per lo stesso motivo: SQLitePCLRaw.lib.e_sqlite3 (versione 3.53.3, inesistente per
+         quella famiglia di pacchetti) referenziato qui direttamente — ridondante e in conflitto con
+         bundle_e_sqlite3mc, già fornito transitivamente da ExpenseApp.Infrastructure.
+         Vedi anche la chiamata esplicita a SqlCipherInitializer.EnsureInitialized() in
+         TestSupport/SqliteTestDatabase.cs, ora necessaria qui per lo stesso motivo. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite.Core" Version="10.0.10" />
+  </ItemGroup>
+
+  <!-- Il progetto referenzia ExpenseApp.UI (SingleProject=true, con il proprio <MauiIcon>
+       Resources\AppIcon\appicon.svg). Con UseMaui=true anche qui, il Resizetizer raccoglie
+       l'icona sia dal proprio (inesistente) Resources\AppIcon sia dall'item ereditato dal
+       progetto referenziato tramite ProjectReference, causando 'One or more duplicate file
+       names were detected: appicon'. Un semplice <MauiIcon Remove="**\*" /> a livello di
+       ItemGroup NON basta: viene valutato durante il parsing del csproj, PRIMA che gli item
+       ereditati dalla ProjectReference vengano raccolti dai target interni del Resizetizer
+       durante la build. Serve quindi un Target che li svuoti appena prima che il
+       Resizetizer li usi, indipendentemente da quando sono stati popolati. Questo progetto
+       Test non deve generare/pacchettizzare icone/splash/font/immagini in alcun caso. -->
+  <Target Name="ClearInheritedMauiResourceItems" BeforeTargets="ResizetizeImages;_ResizetizeImages;AssignTargetPaths">
+    <ItemGroup>
+      <MauiIcon Remove="@(MauiIcon)" />
+      <MauiSplashScreen Remove="@(MauiSplashScreen)" />
+      <MauiImage Remove="@(MauiImage)" />
+      <MauiFont Remove="@(MauiFont)" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ExpenseApp.Domain\ExpenseApp.Domain.csproj" />
+    <ProjectReference Include="..\ExpenseApp.Infrastructure\ExpenseApp.Infrastructure.csproj" />
+    <ProjectReference Include="..\ExpenseApp.Application\ExpenseApp.Application.csproj" />
+    <ProjectReference Include="..\ExpenseApp.UI\ExpenseApp.UI.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.90" />
+  </ItemGroup>
+
+</Project>
