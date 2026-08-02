@@ -35,7 +35,7 @@
                 <Button Grid.Column="1" Text="Filtra" Command="{Binding ApplyFilterCommand}" />
             </Grid>
 
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <Grid ColumnDefinitions="*,*,*,Auto" ColumnSpacing="8">
                 <Picker Grid.Column="0"
                         Title="Tutte le categorie"
                         ItemsSource="{Binding FilterCategories}"
@@ -44,7 +44,23 @@
                         <Binding Path="Name" x:DataType="dto:CategoryDto" />
                     </Picker.ItemDisplayBinding>
                 </Picker>
-                <Button Grid.Column="1" Text="Azzera filtro" Command="{Binding ClearFilterCommand}" />
+                <Picker Grid.Column="1"
+                        Title="Anno"
+                        ItemsSource="{Binding FilterYears}"
+                        SelectedItem="{Binding SelectedFilterYear}">
+                    <Picker.ItemDisplayBinding>
+                        <Binding Path="Label" x:DataType="vm:FilterOption" />
+                    </Picker.ItemDisplayBinding>
+                </Picker>
+                <Picker Grid.Column="2"
+                        Title="Mese"
+                        ItemsSource="{Binding FilterMonths}"
+                        SelectedItem="{Binding SelectedFilterMonth}">
+                    <Picker.ItemDisplayBinding>
+                        <Binding Path="Label" x:DataType="vm:FilterOption" />
+                    </Picker.ItemDisplayBinding>
+                </Picker>
+                <Button Grid.Column="3" Text="Azzera filtro" Command="{Binding ClearFilterCommand}" />
             </Grid>
         </VerticalStackLayout>
 

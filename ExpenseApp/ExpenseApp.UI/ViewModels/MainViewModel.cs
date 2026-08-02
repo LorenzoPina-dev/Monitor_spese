@@ -71,6 +71,24 @@ public sealed partial class MainViewModel : ViewModelBase
     private CategoryDto? selectedFilterCategory;
 
     /// <summary>
+    /// Opzioni del Picker "Anno" (la prima, Value=null, rappresenta "Tutti gli anni").
+    /// Generate localmente (nessuna query al DB necessaria): copre un intervallo ampio
+    /// intorno all'anno corrente, coerente col requisito "10+ anni di storico" del progetto.
+    /// </summary>
+    public ObservableCollection<FilterOption> FilterYears { get; } = new();
+
+    /// <summary>
+    /// Opzioni del Picker "Mese" (la prima, Value=null, rappresenta "Tutti i mesi").
+    /// </summary>
+    public ObservableCollection<FilterOption> FilterMonths { get; } = new();
+
+    [ObservableProperty]
+    private FilterOption? selectedFilterYear;
+
+    [ObservableProperty]
+    private FilterOption? selectedFilterMonth;
+
+    /// <summary>
     /// True se un filtro (testo e/o categoria) risulta ATTUALMENTE APPLICATO (cioè usato
     /// dall'ultimo LoadExpensesAsync/LoadMoreAsync), non semplicemente digitato/selezionato
     /// nei controlli: pilota se LoadMoreAsync continua a paginare tramite ISearchService
@@ -88,6 +106,36 @@ public sealed partial class MainViewModel : ViewModelBase
         _searchService = searchService;
         _categoryService = categoryService;
         Title = "Le mie spese";
+
+        PopulateFilterYearMonthOptions();
+    }
+
+    /// <summary>
+    /// Popola FilterYears/FilterMonths con dati puramente locali (nessuna chiamata async):
+    /// entrambe le collezioni iniziano con l'opzione "tutti" (Value=null), poi rispettivamente
+    /// gli anni da (anno corrente + 1) a ritroso di 15 anni, e i 12 mesi in ordine con nome
+    /// italiano. L'anno futuro (+1) copre spese datate a inizio anno prossimo inserite in
+    /// anticipo; 15 anni a ritroso è ampiamente sufficiente rispetto al requisito "10+ anni
+    /// di storico" già citato altrove nel progetto.
+    /// </summary>
+    private void PopulateFilterYearMonthOptions()
+    {
+        FilterYears.Clear();
+        FilterYears.Add(new FilterOption(null, "Tutti gli anni"));
+        var currentYear = DateTime.Today.Year;
+        for (var year = currentYear + 1; year >= currentYear - 15; year--)
+        {
+            FilterYears.Add(new FilterOption(year, year.ToString()));
+        }
+
+        FilterMonths.Clear();
+        FilterMonths.Add(new FilterOption(null, "Tutti i mesi"));
+        var monthNames = System.Globalization.CultureInfo.GetCultureInfo("it-IT").DateTimeFormat.MonthNames;
+        for (var month = 1; month <= 12; month++)
+        {
+            var name = monthNames[month - 1];
+            FilterMonths.Add(new FilterOption(month, char.ToUpperInvariant(name[0]) + name[1..]));
+        }
     }
 
     /// <summary>
@@ -186,6 +234,8 @@ public sealed partial class MainViewModel : ViewModelBase
     {
         SearchText = null;
         SelectedFilterCategory = null;
+        SelectedFilterYear = FilterYears.FirstOrDefault(y => y.Value is null);
+        SelectedFilterMonth = FilterMonths.FirstOrDefault(m => m.Value is null);
         await LoadExpensesAsync().ConfigureAwait(false);
     }
 
@@ -234,14 +284,46 @@ public sealed partial class MainViewModel : ViewModelBase
     }
 
     private bool HasAnyFilterCriteria() =>
-        !string.IsNullOrWhiteSpace(SearchText) || SelectedFilterCategory is not null;
+        !string.IsNullOrWhiteSpace(SearchText) ||
+        SelectedFilterCategory is not null ||
+        SelectedFilterYear?.Value is not null ||
+        SelectedFilterMonth?.Value is not null;
 
-    private SearchExpensesQuery BuildSearchQuery(int pageNumber) =>
-        new(
+    /// <summary>
+    /// Traduce SOLO il filtro Anno in un intervallo [DateFrom, DateTo] (intero anno solare),
+    /// sfruttando IX_Expenses_Date / IX_Expenses_Date_CategoryId lato SearchService. Il filtro
+    /// Mese NON entra in questo range: viene passato indipendentemente come
+    /// SearchExpensesQuery.Month (vedi BuildSearchQuery), così anno e mese restano criteri
+    /// scollegati e combinabili liberamente in ogni combinazione:
+    /// - solo anno → tutte le spese di quell'anno, qualunque mese;
+    /// - solo mese → tutte le spese di quel mese, in QUALUNQUE anno (es. "tutti gli agosto");
+    /// - anno + mese → solo quello specifico mese di quello specifico anno;
+    /// - nessuno dei due → nessun filtro temporale.
+    /// </summary>
+    private (DateTime? From, DateTime? To) BuildYearRangeFilter()
+    {
+        var year = SelectedFilterYear?.Value;
+        if (year is null)
+        {
+            return (null, null);
+        }
+
+        return (new DateTime(year.Value, 1, 1), new DateTime(year.Value, 12, 31));
+    }
+
+    private SearchExpensesQuery BuildSearchQuery(int pageNumber)
+    {
+        var (dateFrom, dateTo) = BuildYearRangeFilter();
+
+        return new(
             Text: string.IsNullOrWhiteSpace(SearchText) ? null : SearchText.Trim(),
+            DateFrom: dateFrom,
+            DateTo: dateTo,
+            Month: SelectedFilterMonth?.Value,
             CategoryId: SelectedFilterCategory?.Id,
             PageNumber: pageNumber,
             PageSize: PageSize);
+    }
 
     /// <summary>
     /// FIX applicato a seguito di TESTING.md §3 ("Altre osservazioni"): la navigazione

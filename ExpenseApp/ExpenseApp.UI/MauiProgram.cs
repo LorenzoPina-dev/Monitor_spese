@@ -5,6 +5,7 @@ using ExpenseApp.Infrastructure.DependencyInjection;
 using ExpenseApp.Infrastructure.Security;
 using ExpenseApp.UI.ViewModels;
 using ExpenseApp.UI.Views;
+using LiveChartsCore.SkiaSharpView.Maui;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using SkiaSharp.Views.Maui.Controls.Hosting;
@@ -33,6 +34,17 @@ public static class MauiProgram
             // SkiaSharp.Views.Maui.Controls.Hosting; l'overload con un bool apparteneva solo
             // al namespace legacy .Controls.Compatibility, ormai deprecato.
             .UseSkiaSharp()
+            // FIX: il commento sopra era ERRATO — UseLiveCharts() esiste eccome (namespace
+            // LiveChartsCore.SkiaSharpView.Maui) e la documentazione ufficiale di LiveCharts2
+            // per MAUI richiede di registrare ENTRAMBI gli handler: UseSkiaSharp() (il canvas
+            // SkiaSharp di base) E UseLiveCharts() (mapper di default, tema, motore di misura
+            // dei grafici). Senza quest'ultimo, il costruttore di CartesianChart/PieChart
+            // fallisce a runtime non appena la pagina viene istanziata: l'eccezione risale
+            // incapsulata come TargetInvocationException dal parser XAML fino a
+            // MainViewModel.NavigateToAnalyticsAsync, comparendo come "Impossibile aprire i
+            // grafici: Exception has been thrown by the target of an invocation." — un
+            // messaggio generico che nasconde la vera causa (mancata registrazione).
+            .UseLiveCharts()
             // NOTA: OpenSans-*.ttf sono i font di default del template dotnet-maui.
             // Aggiungere i relativi file in Resources/Fonts prima della build finale
             // (non fanno parte della logica architetturale di questo esercizio).

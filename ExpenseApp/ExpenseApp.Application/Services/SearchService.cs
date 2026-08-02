@@ -82,6 +82,19 @@ public sealed class SearchService : ISearchService
             result = result.Where(e => e.Date <= to);
         }
 
+        if (query.Month.HasValue)
+        {
+            // FIX: filtro "mese, indipendentemente dall'anno" (es. tutte le spese di agosto
+            // di ogni anno). Non può sfruttare IX_Expenses_Date (che indicizza l'intera data,
+            // non la sola componente mese): EF Core Sqlite traduce Date.Month in una funzione
+            // SQL (strftime), quindi qui si perde il seek su indice e si passa a una scansione
+            // (eventualmente ristretta dal filtro CategoryId/DateFrom/DateTo se presenti,
+            // essendo applicati prima). Accettabile: è un filtro raro rispetto alla semplice
+            // navigazione cronologica, e comunque limitato dalla paginazione a valle.
+            var month = query.Month.Value;
+            result = result.Where(e => e.Date.Month == month);
+        }
+
         if (query.CategoryId.HasValue)
         {
             var categoryId = query.CategoryId.Value;
