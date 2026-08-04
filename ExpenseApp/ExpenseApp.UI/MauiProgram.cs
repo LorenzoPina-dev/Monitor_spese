@@ -6,6 +6,7 @@ using ExpenseApp.Infrastructure.Security;
 using ExpenseApp.UI.ViewModels;
 using ExpenseApp.UI.Views;
 using LiveChartsCore.SkiaSharpView.Maui;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using SkiaSharp.Views.Maui.Controls.Hosting;
@@ -146,7 +147,39 @@ public static class MauiProgram
         // scelta più semplice e diretta.
         context.Database.EnsureCreated();
 
+        // FIX: EnsureCreated() non fa NULLA se il file del database esiste già (non
+        // controlla se lo schema è "aggiornato" rispetto al modello corrente: nessuna
+        // gestione delle migrazioni in questo progetto, vedi commento sopra). Chi aveva
+        // già installato l'app PRIMA dell'introduzione dell'entità Budget si ritroverebbe
+        // quindi senza la tabella "Budgets", con un'eccezione SQLite ("no such table")
+        // al primo utilizzo del Bullet Graph budget. La chiamata seguente è idempotente
+        // (IF NOT EXISTS) e ricrea lo schema esatto già definito in
+        // AppDbContext.ConfigureBudget, sia per i DB nuovi (dove sarà un no-op, la tabella
+        // esiste già grazie a EnsureCreated) sia per quelli preesistenti.
+        EnsureBudgetsTableExists(context);
+
         SeedDefaultCategoriesIfEmpty(context);
+    }
+
+    private static void EnsureBudgetsTableExists(AppDbContext context)
+    {
+        context.Database.ExecuteSqlRaw(
+            """
+            CREATE TABLE IF NOT EXISTS "Budgets" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_Budgets" PRIMARY KEY,
+                "CategoryId" TEXT NOT NULL,
+                "Year" INTEGER NOT NULL,
+                "Month" INTEGER NOT NULL,
+                "LimitAmount" REAL NOT NULL,
+                CONSTRAINT "FK_Budgets_Categories_CategoryId" FOREIGN KEY ("CategoryId") REFERENCES "Categories" ("Id") ON DELETE RESTRICT
+            );
+            """);
+
+        context.Database.ExecuteSqlRaw(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_Budgets_CategoryId_Year_Month"
+                ON "Budgets" ("CategoryId", "Year", "Month");
+            """);
     }
 
     /// <summary>

@@ -21,6 +21,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IAnalyticsService, AnalyticsService>();
         services.AddSingleton<ISearchService, SearchService>();
         services.AddSingleton<ICategoryService, CategoryService>();
+        services.AddSingleton<IBudgetService, BudgetService>();
+        services.AddSingleton<IDataPortabilityService, DataPortabilityService>();
 
         return services;
     }

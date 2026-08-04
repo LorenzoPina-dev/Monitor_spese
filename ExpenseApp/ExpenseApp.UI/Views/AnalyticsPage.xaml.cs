@@ -30,6 +30,7 @@ public partial class AnalyticsPage : ContentPage
         {
             await _viewModel.LoadYearCommand.ExecuteAsync(null);
             await _viewModel.LoadMonthBreakdownCommand.ExecuteAsync(null);
+            await _viewModel.LoadArchivedBackupsCommand.ExecuteAsync(null);
         }
         catch
         {

@@ -130,4 +130,32 @@ public sealed class SearchServiceTests : IAsyncLifetime
         result.Items.Should().BeEmpty();
         result.TotalCount.Should().Be(0);
     }
+
+    [Fact]
+    public async Task SearchAsync_FiltersByMonth_IndependentlyOfYear()
+    {
+        // Marzo compare sia nel seed 2025 (Bolletta luce, Caffè) sia in un anno diverso:
+        // il filtro Month da solo (senza DateFrom/DateTo) deve prendere ENTRAMBI, a
+        // conferma che è scollegato dall'anno (vedi MainViewModel.BuildSearchQuery).
+        await _expenseService.AddExpenseAsync(
+            new CreateExpenseRequest(500m, "Marzo anno diverso", null, new DateTime(2019, 3, 20), _categoryB.Id));
+
+        var result = await _sut.SearchAsync(new SearchExpensesQuery(Month: 3, PageSize: 50));
+
+        result.TotalCount.Should().Be(3); // Bolletta luce (2025-03) + Caffè (2025-03) + Marzo anno diverso (2019-03)
+        result.Items.Should().OnlyContain(e => e.Date.Month == 3);
+    }
+
+    [Fact]
+    public async Task SearchAsync_CombinesYearRangeAndMonth_RestrictsToThatSpecificMonth()
+    {
+        await _expenseService.AddExpenseAsync(
+            new CreateExpenseRequest(500m, "Marzo anno diverso", null, new DateTime(2019, 3, 20), _categoryB.Id));
+
+        var result = await _sut.SearchAsync(new SearchExpensesQuery(
+            DateFrom: new DateTime(2025, 1, 1), DateTo: new DateTime(2025, 12, 31), Month: 3, PageSize: 50));
+
+        result.TotalCount.Should().Be(2); // solo Marzo 2025, esclude Marzo 2019
+        result.Items.Should().OnlyContain(e => e.Date.Year == 2025 && e.Date.Month == 3);
+    }
 }

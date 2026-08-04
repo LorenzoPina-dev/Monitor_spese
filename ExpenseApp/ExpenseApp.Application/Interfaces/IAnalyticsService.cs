@@ -42,4 +42,26 @@ public interface IAnalyticsService
     /// Totale speso in un determinato anno, su tutte le categorie.
     /// </summary>
     Task<decimal> GetTotalForYearAsync(int year, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Totale speso per ogni singolo giorno di un mese (Heatmap del calendario). ECCEZIONE
+    /// MOTIVATA alla regola generale della classe ("solo MonthlySummaries"): la
+    /// pre-aggregazione ha granularità mensile, non giornaliera, quindi qui è necessario
+    /// interrogare la tabella Expenses. Il costo resta comunque contenuto: il filtro su
+    /// Date sfrutta IX_Expenses_Date ed è limitato a un singolo mese (al più ~31 righe di
+    /// output, indipendentemente da quante spese storiche esistano in totale).
+    /// </summary>
+    Task<IReadOnlyList<DailySpendingDto>> GetDailySpendingForMonthAsync(int year, int month, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Per ogni categoria con almeno un movimento nel periodo, confronta la spesa del mese
+    /// selezionato con la media mensile degli <paramref name="historyMonths"/> mesi
+    /// immediatamente precedenti (esclusi quelli senza alcun movimento). Alimenta il Radar
+    /// Chart "profilo di spesa del mese vs media storica". Legge solo MonthlySummaries.
+    /// </summary>
+    Task<IReadOnlyList<CategoryRadarPointDto>> GetRadarComparisonAsync(
+        int year,
+        int month,
+        int historyMonths = 6,
+        CancellationToken cancellationToken = default);
 }

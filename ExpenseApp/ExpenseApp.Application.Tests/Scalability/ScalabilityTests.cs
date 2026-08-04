@@ -105,6 +105,38 @@ public sealed class ScalabilityTests
             "un rapporto elevato indicherebbe che IX_Expenses_Date non viene sfruttato dal query planner a volumi crescenti");
     }
 
+    [Theory]
+    [InlineData(1_000)]
+    [InlineData(10_000)]
+    [InlineData(30_000)]
+    public async Task GetDailySpendingForMonthAsync_ResponseTime_StaysBounded_RegardlessOfTotalExpenseVolume(int totalExpenses)
+    {
+        // A differenza delle altre query di AnalyticsService, GetDailySpendingForMonthAsync
+        // legge Expenses (non MonthlySummaries) — vedi il commento sulla relativa eccezione
+        // architetturale in IAnalyticsService. Il filtro per Date sfrutta comunque
+        // IX_Expenses_Date e resta limitato a un solo mese: il tempo di risposta dovrebbe
+        // quindi dipendere da quante righe cadono in QUEL mese, non dal volume storico
+        // TOTALE della tabella, esattamente come per GetExpensesPagedAsync/SearchAsync.
+        await using var db = new SqliteTestDatabase();
+        await db.InitializeSchemaAsync();
+        var categories = TestDataGenerator.BuildCategories(count: 8);
+        await TestDataGenerator.SeedAsync(db, categories, totalExpenses, yearsBack: 10);
+
+        var sut = new AnalyticsService(db);
+        var year = DateTime.Today.Year - 5;
+
+        await sut.GetDailySpendingForMonthAsync(year, 6); // warm-up
+
+        var stopwatch = Stopwatch.StartNew();
+        await sut.GetDailySpendingForMonthAsync(year, 6);
+        stopwatch.Stop();
+
+        _output.WriteLine($"[{totalExpenses,6} spese totali] GetDailySpendingForMonthAsync (Heatmap): {stopwatch.ElapsedMilliseconds} ms");
+
+        stopwatch.ElapsedMilliseconds.Should().BeLessThan(150,
+            "il filtro su IX_Expenses_Date dovrebbe mantenere il costo legato alle righe DEL MESE, non al volume storico totale");
+    }
+
     private static async Task<double> MeasureFirstPageAsync(int totalExpenses)
     {
         await using var db = new SqliteTestDatabase();

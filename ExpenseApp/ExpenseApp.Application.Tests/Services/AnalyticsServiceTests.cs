@@ -13,9 +13,14 @@ namespace ExpenseApp.Application.Tests.Services;
 /// <summary>
 /// Test funzionali di AnalyticsService, più un test "di conformità architetturale" che
 /// intercetta l'SQL effettivamente eseguito per dimostrare (non solo per convenzione,
-/// ma per fatto verificabile) che nessuna query di questo Service tocca mai la tabella
-/// Expenses: è esattamente l'invariante che garantisce grafici istantanei anche con
-/// uno storico di 30.000+ righe.
+/// ma per fatto verificabile) che le query di lettura MENSILE/ANNUALE di questo Service
+/// non toccano mai la tabella Expenses: è esattamente l'invariante che garantisce
+/// grafici istantanei anche con uno storico di 30.000+ righe.
+///
+/// ECCEZIONE NOTA (non coperta da AllAnalyticsQueries_NeverReferenceTheExpensesTable,
+/// che non chiama questo metodo): GetDailySpendingForMonthAsync interroga Expenses
+/// di proposito, perché la Heatmap del calendario richiede granularità giornaliera che
+/// MonthlySummaries non ha. Vedi il commento XML sul metodo in IAnalyticsService.
 /// </summary>
 public sealed class AnalyticsServiceTests : IAsyncLifetime
 {
@@ -115,6 +120,61 @@ public sealed class AnalyticsServiceTests : IAsyncLifetime
         var total = await _sut.GetTotalForYearAsync(2024);
 
         total.Should().Be(350m); // 100 + 50 + 200
+    }
+
+    [Fact]
+    public async Task GetDailySpendingForMonthAsync_WithMultipleDaysOfSpending_ReturnsOneEntryPerDayOrderedByDate()
+    {
+        // Regressione: la query originale (GroupBy + proiezione diretta nel costruttore
+        // del record + OrderBy in un'unica catena) non veniva tradotta da EF Core Sqlite
+        // ("could not be translated") non appena il mese conteneva PIÙ di un giorno con
+        // spese — con un solo giorno l'OrderBy era un no-op e il bug restava nascosto.
+        // Questo test usa Gennaio 2024, che nel setup ha spese su DUE giorni diversi
+        // (10 e 15), proprio per intercettare questo caso.
+        var daily = await _sut.GetDailySpendingForMonthAsync(2024, 1);
+
+        daily.Should().HaveCount(2);
+        daily.Should().BeInAscendingOrder(d => d.Date);
+        daily.Sum(d => d.TotalAmount).Should().Be(150m); // 100 (giorno 10) + 50 (giorno 15)
+    }
+
+    [Fact]
+    public async Task GetDailySpendingForMonthAsync_WithNoSpending_ReturnsEmptyList_NotException()
+    {
+        var daily = await _sut.GetDailySpendingForMonthAsync(1999, 1);
+
+        daily.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task GetRadarComparisonAsync_ComparesCurrentMonthAgainstHistoricalAverage()
+    {
+        // Il seed condiviso (InitializeAsync) ha spese storiche solo a Gen/Feb 2024, troppo
+        // lontane per rientrare in una finestra di 6 mesi prima di Gen 2025 (che copre
+        // Lug-Dic 2024): il test originale si aspettava che finissero nella media storica,
+        // ma con historyMonths=6 la finestra non le raggiunge affatto (sono ~12-13 mesi
+        // prima, non 6) - da qui il fallimento (media attesa 50, calcolata 0, correttamente).
+        // Aggiungiamo dati dedicati DENTRO la finestra effettiva [Lug 2024, Dic 2024).
+        await _expenseService.AddExpenseAsync(new CreateExpenseRequest(60m, "Ago 2024 A", null, new DateTime(2024, 8, 10), _categoryA.Id));
+        await _expenseService.AddExpenseAsync(new CreateExpenseRequest(40m, "Ott 2024 A", null, new DateTime(2024, 10, 5), _categoryA.Id));
+
+        var points = await _sut.GetRadarComparisonAsync(2025, 1, historyMonths: 6);
+
+        var categoryAPoint = points.Should().ContainSingle(p => p.CategoryId == _categoryA.Id).Subject;
+        categoryAPoint.CurrentAmount.Should().Be(75m); // Gen 2025 A
+        // La media è sul NUMERO DI MESI RICHIESTI (6), non solo su quelli con dati:
+        // due mesi con spese (Ago+Ott, 100 totali) spalmati su una finestra di 6 mesi.
+        categoryAPoint.HistoricalAverageAmount.Should().Be((60m + 40m) / 6);
+    }
+
+    [Fact]
+    public async Task GetRadarComparisonAsync_WithNoHistoricalData_ReturnsZeroAverage_NotException()
+    {
+        var points = await _sut.GetRadarComparisonAsync(2024, 1, historyMonths: 6);
+
+        // Gen 2024 è il primo mese con dati nel seed: nessuno storico precedente possibile.
+        var categoryAPoint = points.Should().ContainSingle(p => p.CategoryId == _categoryA.Id).Subject;
+        categoryAPoint.HistoricalAverageAmount.Should().Be(0m);
     }
 
     [Fact]

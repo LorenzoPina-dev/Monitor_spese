@@ -31,7 +31,18 @@ public sealed class AnalyticsViewModelTests : IAsyncLifetime
         _db = new SqliteTestDatabase();
         await _db.InitializeSchemaAsync();
         _expenseService = new ExpenseService(_db);
-        _sut = new AnalyticsViewModel(new AnalyticsService(_db));
+
+        // FIX: AnalyticsViewModel ora dipende anche da IBudgetService, ICategoryService e
+        // IDataPortabilityService (grafici Bullet Graph budget ed export/import dati),
+        // oltre a IAnalyticsService. Nessuno dei test in questa suite li esercita
+        // direttamente, ma il costruttore li richiede comunque per iniettare le nuove
+        // sezioni della schermata: usiamo le implementazioni reali (stesso SqliteTestDatabase),
+        // non dei mock, coerentemente con lo stile "end-to-end" già adottato dal resto della suite.
+        _sut = new AnalyticsViewModel(
+            new AnalyticsService(_db),
+            new BudgetService(_db),
+            new CategoryService(_db),
+            new DataPortabilityService(_db));
 
         _categoryA = Category.Create("Alimentari", "#4CAF50", "cart");
         _categoryB = Category.Create("Trasporti", "#2196F3", "car");

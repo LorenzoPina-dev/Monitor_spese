@@ -19,6 +19,7 @@ public sealed class AppDbContext : DbContext
     public DbSet<Expense> Expenses => Set<Expense>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<MonthlySummary> MonthlySummaries => Set<MonthlySummary>();
+    public DbSet<Budget> Budgets => Set<Budget>();
 
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
     {
@@ -85,6 +86,7 @@ public sealed class AppDbContext : DbContext
         ConfigureCategory(modelBuilder);
         ConfigureExpense(modelBuilder);
         ConfigureMonthlySummary(modelBuilder);
+        ConfigureBudget(modelBuilder);
     }
 
     private static void ConfigureCategory(ModelBuilder modelBuilder)
@@ -219,6 +221,37 @@ public sealed class AppDbContext : DbContext
             // Year/Month sono un range ampio.
             entity.HasIndex(ms => ms.CategoryId)
                 .HasDatabaseName("IX_MonthlySummaries_CategoryId");
+        });
+    }
+
+    private static void ConfigureBudget(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Budget>(entity =>
+        {
+            entity.ToTable("Budgets");
+            entity.HasKey(b => b.Id);
+
+            entity.Property(b => b.LimitAmount)
+                .IsRequired()
+                // Stessa ragione di Expense.Amount/MonthlySummary.TotalAmount (vedi commenti
+                // sopra): 'decimal' non traducibile in SQL da EF Core Sqlite per ORDER BY/SUM.
+                .HasConversion<double>();
+
+            entity.Property(b => b.Year).IsRequired();
+            entity.Property(b => b.Month).IsRequired();
+            entity.Property(b => b.CategoryId).IsRequired();
+
+            entity.HasOne<Category>()
+                .WithMany()
+                .HasForeignKey(b => b.CategoryId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Un solo budget per combinazione categoria/anno/mese: BudgetService fa upsert
+            // su questa chiave (vedi SetBudgetAsync), quindi il vincolo unique è anche una
+            // rete di sicurezza contro race condition/bug futuri che ne creassero due.
+            entity.HasIndex(b => new { b.CategoryId, b.Year, b.Month })
+                .IsUnique()
+                .HasDatabaseName("IX_Budgets_CategoryId_Year_Month");
         });
     }
 }
