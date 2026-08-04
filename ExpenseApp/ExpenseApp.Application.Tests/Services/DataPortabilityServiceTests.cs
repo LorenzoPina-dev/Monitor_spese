@@ -3,14 +3,15 @@ using ExpenseApp.Application.Services;
 using ExpenseApp.Application.Tests.TestSupport;
 using ExpenseApp.Domain.Entities;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace ExpenseApp.Application.Tests.Services;
 
 /// <summary>
 /// Test funzionali di DataPortabilityService: round-trip export→import JSON (fedeltà dei
-/// dati, upsert per Id, ricalcolo delle MonthlySummaries), e import CSV (creazione
-/// automatica di categorie mancanti, tolleranza a righe malformate).
+/// dati, sostituzione completa invece di merge, ricalcolo delle MonthlySummaries), e import
+/// CSV (creazione automatica di categorie mancanti, tolleranza a righe malformate).
 /// </summary>
 public sealed class DataPortabilityServiceTests : IAsyncLifetime
 {
@@ -63,15 +64,11 @@ public sealed class DataPortabilityServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ImportFromJsonAsync_CalledTwiceWithSameBundle_UpdatesInsteadOfDuplicating()
+    public async Task ImportFromJsonAsync_CalledTwiceWithSameBundle_ReplacesInsteadOfDuplicating()
     {
         await _expenseService.AddExpenseAsync(new CreateExpenseRequest(50m, "Spesa 1", null, new DateTime(2025, 6, 5), _categoryA.Id));
         var json = await _sut.ExportToJsonAsync();
 
-        // FIX test: importare nello STESSO _db da cui si è esportato renderebbe anche la
-        // PRIMA chiamata un "update" (categoria e spesa esistono già con lo stesso Id fin
-        // dall'inizio), invalidando l'asserzione "il primo import crea". Un database VUOTO
-        // e separato è l'unico modo per osservare davvero create→poi→update sullo stesso Id.
         await using var freshDb = new SqliteTestDatabase();
         await freshDb.InitializeSchemaAsync();
         var freshSut = new DataPortabilityService(freshDb);
@@ -79,13 +76,50 @@ public sealed class DataPortabilityServiceTests : IAsyncLifetime
         var first = await freshSut.ImportFromJsonAsync(json);
         var second = await freshSut.ImportFromJsonAsync(json);
 
+        // Con la semantica "sostituzione completa" ogni import riparte da un DB vuoto (lo
+        // svuota lui stesso prima di inserire): entrambe le chiamate riportano quindi
+        // ExpensesCreated=1 (mai "Updated", che resta sempre 0 — non esiste più merge/upsert).
         first.Value!.ExpensesCreated.Should().Be(1);
-        second.Value!.ExpensesUpdated.Should().Be(1);
-        second.Value.ExpensesCreated.Should().Be(0);
+        second.Value!.ExpensesCreated.Should().Be(1);
+        second.Value.ExpensesUpdated.Should().Be(0);
 
         var freshAnalytics = new AnalyticsService(freshDb);
         var total = await freshAnalytics.GetTotalForMonthAsync(2025, 6);
-        total.Should().Be(50m); // nessun duplicato: stesso importo di prima, non raddoppiato
+        total.Should().Be(50m); // nessun duplicato: il secondo import ha SOSTITUITO, non sommato
+    }
+
+    [Fact]
+    public async Task ImportFromJsonAsync_WithDataAlreadyPresent_WipesExistingDataNotInTheImportedFile()
+    {
+        // _db contiene già _categoryA/_categoryB (da InitializeAsync) e la spesa aggiunta qui:
+        // dati che NON compariranno nel bundle importato sotto, quindi devono sparire del
+        // tutto dopo l'import, non restare accanto ai nuovi.
+        await _expenseService.AddExpenseAsync(new CreateExpenseRequest(999m, "Spesa da cancellare", null, new DateTime(2024, 1, 1), _categoryA.Id));
+
+        var newCategory = Category.Create("Salute", "#FF5722", "medkit");
+        var bundle = new ExportBundleDto(
+            1,
+            DateTime.UtcNow,
+            new[] { new ExportedCategoryDto(newCategory.Id, newCategory.Name, newCategory.ColorHex, newCategory.IconName) },
+            new[]
+            {
+                new ExportedExpenseDto(
+                    Guid.NewGuid(), 20m, "Spesa nuova", null, new DateTime(2025, 3, 1), newCategory.Id,
+                    DateTime.UtcNow, DateTime.UtcNow)
+            },
+            Array.Empty<ExportedBudgetDto>());
+        var json = System.Text.Json.JsonSerializer.Serialize(bundle);
+
+        var result = await _sut.ImportFromJsonAsync(json);
+
+        result.IsSuccess.Should().BeTrue();
+
+        await using var context = _db.CreateDbContext();
+        var categoryNames = await context.Categories.Select(c => c.Name).ToListAsync();
+        var expenseTitles = await context.Expenses.Select(e => e.Title).ToListAsync();
+
+        categoryNames.Should().BeEquivalentTo(new[] { "Salute" }); // Alimentari/Trasporti spariti
+        expenseTitles.Should().BeEquivalentTo(new[] { "Spesa nuova" }); // "Spesa da cancellare" sparita
     }
 
     [Fact]

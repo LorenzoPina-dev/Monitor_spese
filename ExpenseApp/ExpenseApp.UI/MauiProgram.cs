@@ -158,6 +158,13 @@ public static class MauiProgram
         // esiste già grazie a EnsureCreated) sia per quelli preesistenti.
         EnsureBudgetsTableExists(context);
 
+        // Crea la tabella virtuale FTS5 (tokenizer trigram) + trigger di sincronizzazione usati
+        // da SearchService per il filtro testuale su Titolo/Descrizione, ed esegue il backfill
+        // dello storico gia' presente al primo avvio dopo l'aggiornamento a questa versione
+        // (vedi ExpensesFtsSchemaInitializer). Stessa motivazione di EnsureBudgetsTableExists
+        // sopra: EnsureCreated() da solo non tocca lo schema di un DB gia' esistente.
+        ExpensesFtsSchemaInitializer.EnsureCreatedAsync(context).GetAwaiter().GetResult();
+
         SeedDefaultCategoriesIfEmpty(context);
     }
 

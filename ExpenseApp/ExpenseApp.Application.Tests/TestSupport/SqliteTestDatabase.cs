@@ -117,6 +117,13 @@ public sealed class SqliteTestDatabase : IAppDbContextFactory, IAsyncDisposable
     {
         await using var context = CreateDbContext();
         await context.Database.EnsureCreatedAsync();
+
+        // Crea la tabella virtuale FTS5 (tokenizer trigram) e i trigger di sincronizzazione
+        // usati da SearchService per il filtro testuale: vedi ExpensesFtsSchemaInitializer.
+        // Eseguito qui, PRIMA di qualunque seed, cosi' i trigger sono gia' attivi quando
+        // TestDataGenerator.SeedAsync inserisce le spese (l'indice si popola incrementalmente,
+        // riga per riga, esattamente come accadrebbe in produzione durante l'uso reale dell'app).
+        await ExpensesFtsSchemaInitializer.EnsureCreatedAsync(context);
     }
 
     public async ValueTask DisposeAsync()

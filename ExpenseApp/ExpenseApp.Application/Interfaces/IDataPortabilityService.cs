@@ -22,17 +22,20 @@ public interface IDataPortabilityService
 
     /// <summary>
     /// Importa un backup JSON precedentemente prodotto da <see cref="ExportToJsonAsync"/>.
-    /// Upsert per Id: le entità con un Id già presente nel database vengono aggiornate,
-    /// le altre create ex-novo. Le MonthlySummaries vengono ricalcolate da zero al termine,
-    /// così restano sempre coerenti con le spese risultanti dall'import.
+    /// SOSTITUZIONE COMPLETA, non merge: cancella prima TUTTI i dati esistenti (categorie,
+    /// spese, budget) e poi inserisce da zero il contenuto del file, in un'unica transazione
+    /// (se l'import fallisce, il database resta invariato). Le MonthlySummaries vengono
+    /// ricalcolate da zero al termine, così restano sempre coerenti con le spese risultanti
+    /// dall'import.
     /// </summary>
     Task<Result<ImportSummaryDto>> ImportFromJsonAsync(string jsonContent, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Importa spese da un CSV con intestazione "Data,Titolo,Descrizione,Importo,Categoria"
-    /// (stesso formato prodotto da <see cref="ExportExpensesToCsvAsync"/>). Le categorie
-    /// citate per nome vengono create automaticamente se non esistono ancora. Le spese
-    /// vengono sempre create come nuove (il CSV non trasporta un Id).
+    /// (stesso formato prodotto da <see cref="ExportExpensesToCsvAsync"/>). SOSTITUZIONE
+    /// COMPLETA come <see cref="ImportFromJsonAsync"/>: cancella prima TUTTI i dati esistenti
+    /// (categorie, spese, budget), poi importa da un DB vuoto. Le categorie citate per nome
+    /// vengono create automaticamente.
     /// </summary>
     Task<Result<ImportSummaryDto>> ImportExpensesFromCsvAsync(string csvContent, CancellationToken cancellationToken = default);
 }

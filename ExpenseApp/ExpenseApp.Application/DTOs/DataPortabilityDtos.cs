@@ -34,9 +34,13 @@ public sealed record ExportBundleDto(
     IReadOnlyList<ExportedBudgetDto> Budgets);
 
 /// <summary>
-/// Esito di un'operazione di import: quante entità sono state create ex-novo, quante
-/// aggiornate (upsert su Id già esistente), ed eventuali avvisi non bloccanti (es. righe
-/// CSV scartate perché malformate) da mostrare all'utente dopo l'import.
+/// Esito di un'operazione di import. Dalla versione "sostituzione completa" (l'import
+/// cancella prima TUTTI i dati esistenti, poi inserisce da zero il contenuto del file —
+/// vedi DataPortabilityService.ClearAllDataAsync), i campi *Updated sono sempre 0: non
+/// esiste più un merge/upsert che possa aggiornare un record esistente. Sono comunque
+/// mantenuti nel contratto (invece di rimuoverli) per non rompere eventuale codice UI/di
+/// test che li legge già. Warnings raccoglie gli avvisi non bloccanti (es. righe CSV
+/// scartate perché malformate) da mostrare all'utente dopo l'import.
 /// </summary>
 public sealed record ImportSummaryDto(
     int CategoriesCreated,

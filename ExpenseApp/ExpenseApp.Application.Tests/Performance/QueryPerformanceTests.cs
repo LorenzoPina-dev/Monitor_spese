@@ -87,12 +87,17 @@ public sealed class QueryPerformanceTests
     [Fact]
     public async Task SearchAsync_TextFilter_IdentifiesFullTableScanCost()
     {
-        // PROBLEMA NOTO: il filtro testuale (LIKE '%...%') su Title/Description non può
-        // sfruttare un indice B-Tree standard (nessun indice copre un "contains"), quindi
-        // degrada verso una scansione completa della tabella Expenses. Su 30.000 righe
-        // resta comunque rapido con SQLite, ma la soglia qui è intenzionalmente più larga
-        // per riflettere il costo realmente più alto rispetto a un filtro su Date/CategoryId
-        // indicizzati. Vedi commento XML su SearchService per la raccomandazione (SQLite FTS5).
+        // STORIA: questo test misurava in origine il costo di un LIKE '%...%' diretto su
+        // Expenses.Title/Description (nessun indice B-Tree standard può ottimizzare un
+        // "contains"), degradato a scansione completa della tabella — da cui il nome del
+        // test. SearchService ora instrada questo filtro sulla tabella virtuale FTS5
+        // "Expenses_Fts" (tokenizer trigram, vedi ExpensesFtsSchemaInitializer/BuildTextFilteredQuery),
+        // che sfrutta un indice trigram invece dello scan: il nome/soglia restano qui
+        // invariati per continuare a fare da regression test (se qualcuno in futuro
+        // bypassasse accidentalmente l'FTS tornando a un LIKE diretto, questo test lo
+        // segnalerebbe comunque restando sotto la soglia larga, solo con un margine molto
+        // più ampio di prima). Vedi SearchFilterStressTests per il confronto sistematico
+        // su tutte le combinazioni di filtri con dataset da 1.000.000 di righe.
         var sut = new SearchService(_fixture.Database);
         var query = new DTOs.SearchExpensesQuery(Text: "Spesa di test #12345");
 

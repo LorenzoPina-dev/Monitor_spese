@@ -93,6 +93,18 @@ public sealed partial class AnalyticsViewModel : ViewModelBase
     // === Archivio locale backup (export/import) ===
     public ObservableCollection<ArchivedBackupItem> ArchivedBackups { get; } = new();
 
+    /// <summary>
+    /// Esito della conferma mostrata all'utente PRIMA di ogni import: l'operazione cancella
+    /// TUTTI i dati esistenti prima di inserire quelli del file (vedi
+    /// DataPortabilityService.ClearAllDataAsync), quindi non può partire silenziosamente.
+    /// </summary>
+    private enum ImportConfirmationChoice
+    {
+        Cancel,
+        BackupThenImport,
+        ImportOnly
+    }
+
     public AnalyticsViewModel(
         IAnalyticsService analyticsService,
         IBudgetService budgetService,
@@ -447,6 +459,64 @@ public sealed partial class AnalyticsViewModel : ViewModelBase
     }
 
     /// <summary>
+    /// Mostra un ActionSheet a 3 opzioni PRIMA di qualunque import: l'operazione cancella
+    /// TUTTI i dati esistenti (spese, categorie, budget) e li sostituisce con quelli del
+    /// file (vedi DataPortabilityService.ImportFromJsonAsync/ImportExpensesFromCsvAsync),
+    /// quindi l'utente deve poterla annullare esplicitamente, farla precedere da un backup
+    /// automatico dello stato attuale, o procedere direttamente se sa già di non averne bisogno.
+    /// Il bottone di annullamento di sistema (freccia indietro Android, tap fuori dal foglio
+    /// su iOS) restituisce null da DisplayActionSheet: trattato come Cancel esattamente come
+    /// un tap esplicito su "Annulla", non deve MAI far proseguire l'import.
+    /// </summary>
+    private static async Task<ImportConfirmationChoice> AskImportConfirmationAsync()
+    {
+        const string backupOption = "Fai un backup e importa";
+        const string importOnlyOption = "Importa e basta";
+        const string cancelOption = "Annulla";
+
+        var choice = await Shell.Current.DisplayActionSheet(
+            "Importare cancellerà TUTTE le spese, categorie e budget attuali e li sostituirà con quelli del file. Vuoi continuare?",
+            cancelOption,
+            null,
+            backupOption,
+            importOnlyOption).ConfigureAwait(false);
+
+        return choice switch
+        {
+            backupOption => ImportConfirmationChoice.BackupThenImport,
+            importOnlyOption => ImportConfirmationChoice.ImportOnly,
+            _ => ImportConfirmationChoice.Cancel // include cancelOption ESPLICITO e null (annullamento di sistema)
+        };
+    }
+
+    /// <summary>
+    /// Backup automatico "silenzioso" (nessuna interazione utente, a differenza di
+    /// ExportJsonAsync che apre anche il foglio di condivisione): stesso formato e stessa
+    /// cartella persistente di un export JSON normale, così il file compare comunque in
+    /// ArchivedBackups e può essere reimportato in caso di ripensamento dopo un import che
+    /// ha sostituito dati che servivano ancora. Usato SOLO quando l'utente sceglie
+    /// "Fai un backup e importa" in AskImportConfirmationAsync. Ritorna false (impostando
+    /// ErrorMessage) se il backup stesso fallisce: in quel caso l'import NON deve procedere,
+    /// altrimenti la richiesta di sicurezza dell'utente verrebbe silenziosamente ignorata.
+    /// </summary>
+    private async Task<bool> CreatePreImportBackupAsync()
+    {
+        try
+        {
+            var json = await _dataPortabilityService.ExportToJsonAsync().ConfigureAwait(false);
+            var fileName = $"ExpenseApp_Backup_PreImport_{DateTime.Now:yyyyMMdd_HHmmss}.json";
+            var path = Path.Combine(GetBackupsDirectory(), fileName);
+            await File.WriteAllTextAsync(path, json).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            SetError($"Backup automatico non riuscito, import annullato per sicurezza: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Importa direttamente un file già presente nell'archivio locale (nessun FilePicker:
     /// il file è già sul dispositivo, selezionarlo di nuovo tramite il picker di sistema
     /// sarebbe un passaggio ridondante). Il tipo di import (JSON completo vs CSV spese)
@@ -461,11 +531,23 @@ public sealed partial class AnalyticsViewModel : ViewModelBase
             return;
         }
 
+        var choice = await AskImportConfirmationAsync().ConfigureAwait(false);
+        if (choice == ImportConfirmationChoice.Cancel)
+        {
+            return;
+        }
+
         IsBusy = true;
         ClearError();
         StatusMessage = null;
         try
         {
+            if (choice == ImportConfirmationChoice.BackupThenImport &&
+                !await CreatePreImportBackupAsync().ConfigureAwait(false))
+            {
+                return; // CreatePreImportBackupAsync ha già impostato ErrorMessage
+            }
+
             var content = await File.ReadAllTextAsync(item.FullPath).ConfigureAwait(false);
 
             var result = item.IsJson
@@ -601,11 +683,23 @@ public sealed partial class AnalyticsViewModel : ViewModelBase
             return;
         }
 
+        var choice = await AskImportConfirmationAsync().ConfigureAwait(false);
+        if (choice == ImportConfirmationChoice.Cancel)
+        {
+            return;
+        }
+
         IsBusy = true;
         ClearError();
         StatusMessage = null;
         try
         {
+            if (choice == ImportConfirmationChoice.BackupThenImport &&
+                !await CreatePreImportBackupAsync().ConfigureAwait(false))
+            {
+                return; // CreatePreImportBackupAsync ha già impostato ErrorMessage
+            }
+
             var file = await FilePicker.Default.PickAsync(new PickOptions
             {
                 PickerTitle = "Seleziona il file di backup JSON",

@@ -12,12 +12,14 @@ namespace ExpenseApp.Application.Services;
 /// <remarks>
 /// I filtri su Date e (Date, CategoryId) sfruttano gli indici B-Tree dedicati definiti in
 /// AppDbContext (IX_Expenses_Date, IX_Expenses_Date_CategoryId, IX_Expenses_CategoryId).
-/// Il filtro testuale libero (Text) opera invece su Title/Description tramite LIKE:
-/// SQLite non può usare un indice B-Tree per un "contains" (%testo%), quindi su dataset
-/// molto grandi (30.000+ righe) è la clausola più costosa dei filtri disponibili.
-/// Se in futuro la ricerca testuale diventasse il caso d'uso dominante, l'estensione
-/// naturale è affiancare una tabella virtuale SQLite FTS5 (full-text index) collegata
-/// a Expenses tramite trigger, mantenendo però invariata la firma di ISearchService.
+///
+/// Il filtro testuale libero (Text) opera invece sulla tabella virtuale FTS5 "Expenses_Fts"
+/// (tokenizer trigram, creata e mantenuta sincronizzata da <see cref="Infrastructure.Data.ExpensesFtsSchemaInitializer"/>)
+/// invece che con un LIKE diretto su Expenses.Title/Description: un indice B-Tree normale non
+/// può ottimizzare un "contains" (%testo%, corrispondenza a metà stringa), ma l'indice trigram
+/// sì, riducendo il costo da uno scan completo della tabella a una ricerca sostanzialmente
+/// indipendente dal numero totale di spese — vedi BuildTextFilteredQuery più sotto e
+/// https://www.sqlite.org/fts5.html#the_trigram_tokenizer.
 /// </remarks>
 public sealed class SearchService : ISearchService
 {
@@ -68,7 +70,13 @@ public sealed class SearchService : ISearchService
     /// </summary>
     private static IQueryable<Expense> BuildFilteredQuery(AppDbContext context, SearchExpensesQuery query)
     {
-        IQueryable<Expense> result = context.Expenses.AsNoTracking();
+        // Punto di partenza della query: se c'è un filtro testuale, si parte dalla tabella
+        // FTS5 (già ristretta alle sole righe che matchano) invece che dall'intera Expenses —
+        // vedi BuildTextFilteredQuery. Tutti i filtri successivi (Date/Month/CategoryId/Amount)
+        // si compongono con normale LINQ SOPRA questa base, in entrambi i casi.
+        IQueryable<Expense> result = string.IsNullOrWhiteSpace(query.Text)
+            ? context.Expenses.AsNoTracking()
+            : BuildTextFilteredQuery(context, query.Text.Trim());
 
         if (query.DateFrom.HasValue)
         {
@@ -113,14 +121,35 @@ public sealed class SearchService : ISearchService
             result = result.Where(e => e.Amount <= max);
         }
 
-        if (!string.IsNullOrWhiteSpace(query.Text))
-        {
-            var pattern = $"%{query.Text.Trim()}%";
-            result = result.Where(e => EF.Functions.Like(e.Title, pattern) ||
-                                        (e.Description != null && EF.Functions.Like(e.Description, pattern)));
-        }
-
         return result;
+    }
+
+    /// <summary>
+    /// Punto di partenza della query quando è presente un filtro testuale: interroga la tabella
+    /// virtuale FTS5 "Expenses_Fts" (tokenizer trigram, vedi <see cref="Infrastructure.Data.ExpensesFtsSchemaInitializer"/>)
+    /// invece di fare un LIKE diretto su Expenses.Title/Description. La query LIKE '%...%' resta
+    /// IDENTICA nella forma (stessa sintassi, stessa semantica "contiene ovunque", nessuna nuova
+    /// escape rispetto a prima: '%'/'_' nel testo dell'utente restano wildcard, invariato rispetto
+    /// alla versione precedente), cambia solo la tabella su cui viene eseguita: SQLite può così
+    /// sfruttare l'indice trigram anziché uno scan completo di Expenses.
+    ///
+    /// EF Core non traduce via LINQ un LIKE su una tabella diversa da quella mappata dall'entità,
+    /// quindi qui si usa SQL raw componibile (FromSqlInterpolated, che parametrizza in modo sicuro
+    /// il valore interpolato invece di concatenarlo nella stringa SQL): il resto dei filtri in
+    /// BuildFilteredQuery si applica poi con normale LINQ SOPRA questa query di partenza, esattamente
+    /// come sul percorso senza filtro testuale — nessuna duplicazione della logica di filtro.
+    /// </summary>
+    private static IQueryable<Expense> BuildTextFilteredQuery(AppDbContext context, string text)
+    {
+        var pattern = $"%{text}%";
+
+        return context.Expenses
+            .FromSqlInterpolated($"""
+                SELECT e.* FROM "Expenses" e
+                JOIN "Expenses_Fts" f ON f.rowid = e.rowid
+                WHERE f.Title LIKE {pattern} OR f.Description LIKE {pattern}
+                """)
+            .AsNoTracking();
     }
 
     private static IQueryable<Expense> ApplySort(IQueryable<Expense> query, ExpenseSortField sortBy, bool descending)

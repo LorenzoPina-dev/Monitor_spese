@@ -112,40 +112,35 @@ public sealed class DataPortabilityService : IDataPortabilityService
         }
 
         var warnings = new List<string>();
-        int categoriesCreated = 0, categoriesUpdated = 0;
-        int expensesCreated = 0, expensesUpdated = 0;
-        int budgetsCreated = 0, budgetsUpdated = 0;
+        int categoriesCreated = 0;
+        int expensesCreated = 0;
+        int budgetsCreated = 0;
 
         await using var context = _dbContextFactory.CreateDbContext();
 
-        // Import multi-tabella: deve essere tutto-o-niente (un file parzialmente importato,
-        // con MonthlySummaries ricalcolate su spese solo in parte inserite, lascerebbe i
-        // grafici in uno stato incoerente). Stessa ragione/pattern di ExpenseService.
+        // Import = SOSTITUZIONE COMPLETA, non merge/upsert: cancella TUTTI i dati esistenti
+        // (Expenses, Budgets, MonthlySummaries, Categorie) e poi inserisce da zero il
+        // contenuto del file. Prima di questo fix si faceva upsert per Id (vedi git history):
+        // un file esportato da un'altra installazione, o ri-generato dopo modifiche manuali,
+        // ha Id diversi da quelli già presenti nel DB corrente, quindi l'upsert si limitava
+        // ad AGGIUNGERE quei record accanto a quelli esistenti invece di sostituirli — da qui
+        // la duplicazione osservata ad ogni reimport. L'intera operazione (wipe + insert) resta
+        // tutto-o-niente nella stessa transazione: se l'import fallisce a metà, il database
+        // torna esattamente come prima della cancellazione grazie al rollback (nessun rischio
+        // di restare con un DB vuoto per colpa di un file corrotto).
         await context.EnsurePragmasAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
         try
         {
+            await ClearAllDataAsync(context, cancellationToken).ConfigureAwait(false);
+
             foreach (var dto in bundle.Categories)
             {
-                var existing = await context.Categories
-                    .FirstOrDefaultAsync(c => c.Id == dto.Id, cancellationToken)
-                    .ConfigureAwait(false);
-
                 try
                 {
-                    if (existing is null)
-                    {
-                        context.Categories.Add(Category.Reconstruct(dto.Id, dto.Name, dto.ColorHex, dto.IconName));
-                        categoriesCreated++;
-                    }
-                    else
-                    {
-                        existing.Rename(dto.Name);
-                        existing.ChangeColor(dto.ColorHex);
-                        existing.ChangeIcon(dto.IconName);
-                        categoriesUpdated++;
-                    }
+                    context.Categories.Add(Category.Reconstruct(dto.Id, dto.Name, dto.ColorHex, dto.IconName));
+                    categoriesCreated++;
                 }
                 catch (DomainException ex)
                 {
@@ -160,22 +155,10 @@ public sealed class DataPortabilityService : IDataPortabilityService
 
             foreach (var dto in bundle.Budgets)
             {
-                var existing = await context.Budgets
-                    .FirstOrDefaultAsync(b => b.Id == dto.Id, cancellationToken)
-                    .ConfigureAwait(false);
-
                 try
                 {
-                    if (existing is null)
-                    {
-                        context.Budgets.Add(Budget.Reconstruct(dto.Id, dto.CategoryId, dto.Year, dto.Month, dto.LimitAmount));
-                        budgetsCreated++;
-                    }
-                    else
-                    {
-                        existing.UpdateLimit(dto.LimitAmount);
-                        budgetsUpdated++;
-                    }
+                    context.Budgets.Add(Budget.Reconstruct(dto.Id, dto.CategoryId, dto.Year, dto.Month, dto.LimitAmount));
+                    budgetsCreated++;
                 }
                 catch (DomainException ex)
                 {
@@ -185,24 +168,12 @@ public sealed class DataPortabilityService : IDataPortabilityService
 
             foreach (var dto in bundle.Expenses)
             {
-                var existing = await context.Expenses
-                    .FirstOrDefaultAsync(e => e.Id == dto.Id, cancellationToken)
-                    .ConfigureAwait(false);
-
                 try
                 {
-                    if (existing is null)
-                    {
-                        context.Expenses.Add(Expense.Reconstruct(
-                            dto.Id, dto.Amount, dto.Title, dto.Description, dto.Date, dto.CategoryId,
-                            dto.CreatedAtUtc, dto.UpdatedAtUtc));
-                        expensesCreated++;
-                    }
-                    else
-                    {
-                        existing.ApplyChanges(dto.Amount, dto.Title, dto.Description, dto.Date, dto.CategoryId);
-                        expensesUpdated++;
-                    }
+                    context.Expenses.Add(Expense.Reconstruct(
+                        dto.Id, dto.Amount, dto.Title, dto.Description, dto.Date, dto.CategoryId,
+                        dto.CreatedAtUtc, dto.UpdatedAtUtc));
+                    expensesCreated++;
                 }
                 catch (DomainException ex)
                 {
@@ -221,16 +192,16 @@ public sealed class DataPortabilityService : IDataPortabilityService
         {
             // Rollback implicito: la transazione non viene mai committata e viene
             // annullata dal Dispose di "await using var transaction" al ritorno da questo
-            // metodo. Un vincolo unique violato (es. due categorie con lo stesso nome, una
-            // già esistente e una nel file importato) è l'unico caso realistico che arriva
-            // qui invece che nei cataloghi try/catch per-record sopra.
+            // metodo. Un vincolo unique violato (es. due categorie con lo stesso nome nel
+            // file importato) è l'unico caso realistico che arriva qui invece che nei
+            // cataloghi try/catch per-record sopra.
             return Result.Failure<ImportSummaryDto>($"Import annullato: {ex.Message}");
         }
 
         return Result.Success(new ImportSummaryDto(
-            categoriesCreated, categoriesUpdated,
-            expensesCreated, expensesUpdated,
-            budgetsCreated, budgetsUpdated,
+            categoriesCreated, 0,
+            expensesCreated, 0,
+            budgetsCreated, 0,
             warnings));
     }
 
@@ -254,8 +225,15 @@ public sealed class DataPortabilityService : IDataPortabilityService
 
         try
         {
-            var categories = await context.Categories.ToListAsync(cancellationToken).ConfigureAwait(false);
-            var categoryByName = categories.ToDictionary(c => c.Name, c => c, StringComparer.OrdinalIgnoreCase);
+            // Stessa semantica "sostituzione completa" dell'import JSON (vedi commento lì):
+            // un CSV non ha Id stabili su cui fare upsert, quindi ogni riga creava SEMPRE
+            // una nuova spesa a prescindere da quanto già presente nel DB — ri-importare lo
+            // stesso file (o un file sovrapposto) duplicava sistematicamente tutto. Si riparte
+            // da un DB vuoto ad ogni import, quindi il dizionario delle categorie sotto parte
+            // vuoto invece di essere precaricato da context.Categories.
+            await ClearAllDataAsync(context, cancellationToken).ConfigureAwait(false);
+
+            var categoryByName = new Dictionary<string, Category>(StringComparer.OrdinalIgnoreCase);
 
             // Riga 0 = intestazione (Data,Titolo,Descrizione,Importo,Categoria): se il file
             // non ne ha una il primo record verrebbe scartato come "riga malformata" dal
@@ -337,6 +315,31 @@ public sealed class DataPortabilityService : IDataPortabilityService
             expensesCreated, 0,
             0, 0,
             warnings));
+    }
+
+    /// <summary>
+    /// Cancella TUTTI i dati transazionali esistenti (Expenses, Budgets, MonthlySummaries,
+    /// Categorie) prima di un import "a sostituzione completa" (vedi ImportFromJsonAsync/
+    /// ImportExpensesFromCsvAsync). ORDINE DI CANCELLAZIONE OBBLIGATORIO per rispettare i
+    /// vincoli FK (DeleteBehavior.Restrict verso Category su tutte e tre le tabelle figlie,
+    /// vedi AppDbContext.ConfigureExpense/ConfigureBudget/ConfigureMonthlySummary): prima le
+    /// tabelle che referenziano CategoryId, Categories per ultima — altrimenti SQLite
+    /// rifiuterebbe di cancellare una categoria ancora referenziata da una riga non ancora
+    /// rimossa.
+    ///
+    /// Usa ExecuteDeleteAsync (bulk DELETE tradotto direttamente in SQL, senza passare dal
+    /// change tracker né caricare le righe in memoria) per restare efficiente anche su
+    /// dataset di grandi dimensioni. Ogni riga cancellata da Expenses fa comunque scattare,
+    /// una per una, il trigger SQLite "AFTER DELETE" che tiene sincronizzata la tabella
+    /// virtuale FTS5 Expenses_Fts (vedi ExpensesFtsSchemaInitializer): nessuna pulizia
+    /// aggiuntiva della ricerca testuale è necessaria qui, SQLite se ne occupa da sé.
+    /// </summary>
+    private static async Task ClearAllDataAsync(AppDbContext context, CancellationToken cancellationToken)
+    {
+        await context.Expenses.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        await context.Budgets.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        await context.MonthlySummaries.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        await context.Categories.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
