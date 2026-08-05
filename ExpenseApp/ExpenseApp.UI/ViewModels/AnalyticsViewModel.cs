@@ -129,6 +129,29 @@ public sealed partial class AnalyticsViewModel : ViewModelBase
         }
 
         IsBusy = true;
+        try
+        {
+            await LoadYearCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// Logica di caricamento vera e propria, SENZA controllo/toggle di IsBusy: estratta da
+    /// LoadYearAsync perché quel controllo ("if (IsBusy) return;", pensato per evitare doppie
+    /// esecuzioni da un doppio tap dell'utente) bloccava silenziosamente il refresh dei
+    /// grafici subito dopo un import. Import*Async (vedi più sotto) imposta IsBusy=true per
+    /// TUTTA la propria durata e lo riporta a false solo alla fine: chiamare il comando
+    /// pubblico LoadYearAsync() da lì dentro faceva scattare la sua stessa guardia
+    /// (IsBusy era già true), quindi il metodo usciva subito senza ricaricare nulla. Import*Async
+    /// ora chiama questo metodo CORE direttamente, che fa il lavoro senza preoccuparsi di IsBusy
+    /// (già gestito dal chiamante).
+    /// </summary>
+    private async Task LoadYearCoreAsync()
+    {
         ClearError();
         try
         {
@@ -149,10 +172,6 @@ public sealed partial class AnalyticsViewModel : ViewModelBase
         catch (Exception ex)
         {
             SetError($"Impossibile caricare i dati dell'anno: {ex.Message}");
-        }
-        finally
-        {
-            IsBusy = false;
         }
     }
 
@@ -180,6 +199,23 @@ public sealed partial class AnalyticsViewModel : ViewModelBase
         }
 
         IsBusy = true;
+        try
+        {
+            await LoadMonthBreakdownCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// Logica di caricamento vera e propria, SENZA controllo/toggle di IsBusy: vedi commento
+    /// identico su LoadYearCoreAsync per la motivazione (chiamata diretta da Import*Async,
+    /// che gestisce già IsBusy per tutta la durata dell'import, refresh incluso).
+    /// </summary>
+    private async Task LoadMonthBreakdownCoreAsync()
+    {
         ClearError();
         var sectionErrors = new List<string>();
 
@@ -269,8 +305,6 @@ public sealed partial class AnalyticsViewModel : ViewModelBase
         {
             SetError("Alcuni dati del mese non sono stati caricati (" + string.Join("; ", sectionErrors) + ").");
         }
-
-        IsBusy = false;
     }
 
     [RelayCommand]
@@ -562,8 +596,8 @@ public sealed partial class AnalyticsViewModel : ViewModelBase
 
             StatusMessage = FormatImportSummary(result.Value!);
 
-            await LoadYearAsync().ConfigureAwait(false);
-            await LoadMonthBreakdownAsync().ConfigureAwait(false);
+            await LoadYearCoreAsync().ConfigureAwait(false);
+            await LoadMonthBreakdownCoreAsync().ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -729,8 +763,12 @@ public sealed partial class AnalyticsViewModel : ViewModelBase
             // Il backup importato può contenere spese/budget di qualunque anno/mese:
             // ricarica sia la vista annuale che quella mensile correnti, così i grafici
             // riflettono subito i nuovi dati se ricadono nel periodo attualmente visibile.
-            await LoadYearAsync().ConfigureAwait(false);
-            await LoadMonthBreakdownAsync().ConfigureAwait(false);
+            // Chiama i metodi CORE (non i comandi LoadYearAsync/LoadMonthBreakdownAsync): questo
+            // metodo ha già IsBusy=true impostato da sé stesso qui sopra, e i comandi pubblici
+            // uscirebbero subito per via della propria guardia "if (IsBusy) return" senza
+            // ricaricare nulla — vedi commento XML su LoadYearCoreAsync.
+            await LoadYearCoreAsync().ConfigureAwait(false);
+            await LoadMonthBreakdownCoreAsync().ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -750,11 +788,23 @@ public sealed partial class AnalyticsViewModel : ViewModelBase
             return;
         }
 
+        var choice = await AskImportConfirmationAsync().ConfigureAwait(false);
+        if (choice == ImportConfirmationChoice.Cancel)
+        {
+            return;
+        }
+
         IsBusy = true;
         ClearError();
         StatusMessage = null;
         try
         {
+            if (choice == ImportConfirmationChoice.BackupThenImport &&
+                !await CreatePreImportBackupAsync().ConfigureAwait(false))
+            {
+                return; // CreatePreImportBackupAsync ha già impostato ErrorMessage
+            }
+
             var file = await FilePicker.Default.PickAsync(new PickOptions
             {
                 PickerTitle = "Seleziona il file CSV delle spese",
@@ -780,8 +830,8 @@ public sealed partial class AnalyticsViewModel : ViewModelBase
 
             StatusMessage = FormatImportSummary(result.Value!);
 
-            await LoadYearAsync().ConfigureAwait(false);
-            await LoadMonthBreakdownAsync().ConfigureAwait(false);
+            await LoadYearCoreAsync().ConfigureAwait(false);
+            await LoadMonthBreakdownCoreAsync().ConfigureAwait(false);
         }
         catch (Exception ex)
         {

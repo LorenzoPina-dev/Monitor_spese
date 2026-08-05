@@ -118,29 +118,55 @@ public sealed class DataPortabilityService : IDataPortabilityService
 
         await using var context = _dbContextFactory.CreateDbContext();
 
-        // Import = SOSTITUZIONE COMPLETA, non merge/upsert: cancella TUTTI i dati esistenti
-        // (Expenses, Budgets, MonthlySummaries, Categorie) e poi inserisce da zero il
-        // contenuto del file. Prima di questo fix si faceva upsert per Id (vedi git history):
-        // un file esportato da un'altra installazione, o ri-generato dopo modifiche manuali,
-        // ha Id diversi da quelli già presenti nel DB corrente, quindi l'upsert si limitava
-        // ad AGGIUNGERE quei record accanto a quelli esistenti invece di sostituirli — da qui
-        // la duplicazione osservata ad ogni reimport. L'intera operazione (wipe + insert) resta
-        // tutto-o-niente nella stessa transazione: se l'import fallisce a metà, il database
-        // torna esattamente come prima della cancellazione grazie al rollback (nessun rischio
-        // di restare con un DB vuoto per colpa di un file corrotto).
+        // Import = SOSTITUZIONE per Expenses/Budgets, MAI per le Categorie: cancella tutte
+        // le spese e i budget esistenti e li reinserisce da zero dal file, ma non tocca MAI le
+        // Categorie già presenti (crea solo quelle mancanti, vedi sotto). Prima di questo fix
+        // si faceva upsert per Id su TUTTO, Categorie comprese (vedi git history): un file
+        // esportato da un'altra installazione, o ri-generato dopo modifiche manuali, ha Id
+        // diversi da quelli già presenti nel DB corrente, quindi l'upsert si limitava ad
+        // AGGIUNGERE quei record accanto a quelli esistenti invece di sostituirli — da qui la
+        // duplicazione osservata ad ogni reimport. Un fix successivo cancellava e ricreava
+        // ANCHE le Categorie: risolveva la duplicazione ma introduceva un bug distinto (colori
+        // personalizzati persi, categorie non referenziate nel file sparite). Le Categorie sono
+        // quindi ora ESPLICITAMENTE fuori dal wipe. L'intera operazione resta tutto-o-niente
+        // nella stessa transazione: se l'import fallisce a metà, il database torna esattamente
+        // come prima della cancellazione grazie al rollback (nessun rischio di restare con
+        // spese vuote per colpa di un file corrotto).
         await context.EnsurePragmasAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await context.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
         try
         {
-            await ClearAllDataAsync(context, cancellationToken).ConfigureAwait(false);
+            await ClearExpensesAsync(context, cancellationToken).ConfigureAwait(false);
+            await context.Budgets.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+
+            // Le Categorie NON vengono MAI cancellate né aggiornate dall'import: creiamo
+            // SOLO quelle mancanti localmente (necessarie per la FK di Expenses/Budgets
+            // importati), lasciando invariate nome/colore/icona di quelle già esistenti.
+            // Prima di questo fix l'import cancellava e ricreava TUTTE le categorie da zero:
+            // per l'import JSON questo di per sé non alterava i colori (il bundle porta con
+            // sé ColorHex/IconName reali), ma faceva sparire eventuali categorie create DOPO
+            // l'export (non presenti nel file) e, soprattutto, era la stessa identica logica
+            // condivisa con l'import CSV (vedi ImportExpensesFromCsvAsync) che invece
+            // ricreava le categorie con un colore segnaposto grigio fisso: comportamento non
+            // voluto in nessuno dei due casi.
+            var existingCategoryIds = await context.Categories
+                .Select(c => c.Id)
+                .ToHashSetAsync(cancellationToken)
+                .ConfigureAwait(false);
 
             foreach (var dto in bundle.Categories)
             {
+                if (existingCategoryIds.Contains(dto.Id))
+                {
+                    continue;
+                }
+
                 try
                 {
                     context.Categories.Add(Category.Reconstruct(dto.Id, dto.Name, dto.ColorHex, dto.IconName));
                     categoriesCreated++;
+                    existingCategoryIds.Add(dto.Id);
                 }
                 catch (DomainException ex)
                 {
@@ -225,15 +251,17 @@ public sealed class DataPortabilityService : IDataPortabilityService
 
         try
         {
-            // Stessa semantica "sostituzione completa" dell'import JSON (vedi commento lì):
-            // un CSV non ha Id stabili su cui fare upsert, quindi ogni riga creava SEMPRE
-            // una nuova spesa a prescindere da quanto già presente nel DB — ri-importare lo
-            // stesso file (o un file sovrapposto) duplicava sistematicamente tutto. Si riparte
-            // da un DB vuoto ad ogni import, quindi il dizionario delle categorie sotto parte
-            // vuoto invece di essere precaricato da context.Categories.
-            await ClearAllDataAsync(context, cancellationToken).ConfigureAwait(false);
+            // SOLO le spese vengono sostituite (svuotate e reinserite dal file): le Categorie
+            // non vengono MAI cancellate. Il dizionario sotto parte precaricato dalle categorie
+            // già presenti nel DB (per nome, case-insensitive), così una riga CSV che cita una
+            // categoria già esistente riusa quella reale (con il suo colore/icona veri) invece
+            // di ricrearne una nuova col colore segnaposto grigio sotto — quel colore grigio
+            // resta riservato SOLO alle categorie genuinamente nuove, mai viste prima.
+            await ClearExpensesAsync(context, cancellationToken).ConfigureAwait(false);
 
-            var categoryByName = new Dictionary<string, Category>(StringComparer.OrdinalIgnoreCase);
+            var categoryByName = await context.Categories
+                .ToDictionaryAsync(c => c.Name, c => c, StringComparer.OrdinalIgnoreCase, cancellationToken)
+                .ConfigureAwait(false);
 
             // Riga 0 = intestazione (Data,Titolo,Descrizione,Importo,Categoria): se il file
             // non ne ha una il primo record verrebbe scartato come "riga malformata" dal
@@ -318,14 +346,12 @@ public sealed class DataPortabilityService : IDataPortabilityService
     }
 
     /// <summary>
-    /// Cancella TUTTI i dati transazionali esistenti (Expenses, Budgets, MonthlySummaries,
-    /// Categorie) prima di un import "a sostituzione completa" (vedi ImportFromJsonAsync/
-    /// ImportExpensesFromCsvAsync). ORDINE DI CANCELLAZIONE OBBLIGATORIO per rispettare i
-    /// vincoli FK (DeleteBehavior.Restrict verso Category su tutte e tre le tabelle figlie,
-    /// vedi AppDbContext.ConfigureExpense/ConfigureBudget/ConfigureMonthlySummary): prima le
-    /// tabelle che referenziano CategoryId, Categories per ultima — altrimenti SQLite
-    /// rifiuterebbe di cancellare una categoria ancora referenziata da una riga non ancora
-    /// rimossa.
+    /// Cancella SOLO Expenses e MonthlySummaries (le uniche tabelle toccate da un import,
+    /// in entrambi i formati JSON e CSV) prima di reinserire da zero il contenuto del file.
+    /// Le Categorie NON vengono MAI cancellate qui (vedi commento nei due metodi Import*):
+    /// nessun problema di ordine FK, perché cancellare le tabelle FIGLIE (Expenses,
+    /// MonthlySummaries) non richiede mai di toccare la tabella PADRE (Categories) a cui fanno
+    /// riferimento.
     ///
     /// Usa ExecuteDeleteAsync (bulk DELETE tradotto direttamente in SQL, senza passare dal
     /// change tracker né caricare le righe in memoria) per restare efficiente anche su
@@ -334,12 +360,10 @@ public sealed class DataPortabilityService : IDataPortabilityService
     /// virtuale FTS5 Expenses_Fts (vedi ExpensesFtsSchemaInitializer): nessuna pulizia
     /// aggiuntiva della ricerca testuale è necessaria qui, SQLite se ne occupa da sé.
     /// </summary>
-    private static async Task ClearAllDataAsync(AppDbContext context, CancellationToken cancellationToken)
+    private static async Task ClearExpensesAsync(AppDbContext context, CancellationToken cancellationToken)
     {
         await context.Expenses.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
-        await context.Budgets.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
         await context.MonthlySummaries.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
-        await context.Categories.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

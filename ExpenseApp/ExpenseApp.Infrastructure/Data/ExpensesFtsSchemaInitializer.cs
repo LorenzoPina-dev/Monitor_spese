@@ -53,7 +53,19 @@ public static class ExpensesFtsSchemaInitializer
             return;
         }
 
-        await ExecuteAsync(connection, $"""
+        // Tutte le istruzioni DDL sotto girano in un'UNICA transazione: se una qualsiasi di
+        // esse fallisce (es. il modulo FTS5, o lo specifico tokenizer trigram, non è
+        // compilato nella libreria SQLite nativa della piattaforma corrente), il rollback
+        // automatico (nessun Commit chiamato) garantisce che non resti alcuna traccia
+        // parziale nello schema. Senza questa transazione, un fallimento a metà (es. la
+        // CREATE VIRTUAL TABLE riesce ma una CREATE TRIGGER successiva fallisce) lascerebbe
+        // la tabella creata ma SENZA trigger di sincronizzazione: TableExistsAsync la
+        // troverebbe comunque presente al prossimo avvio e uscirebbe subito sopra, senza mai
+        // più tentare di creare i trigger mancanti — la ricerca testuale resterebbe rotta
+        // per sempre invece di poter essere ritentata da capo al riavvio successivo.
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+        await ExecuteAsync(connection, transaction, $"""
             CREATE VIRTUAL TABLE "{FtsTableName}" USING fts5(
                 Title,
                 Description,
@@ -68,21 +80,21 @@ public static class ExpensesFtsSchemaInitializer
         // https://www.sqlite.org/fts5.html#external_content_tables): la riga speciale con
         // il nome della tabella FTS5 come primo valore ('delete') istruisce FTS5 a rimuovere
         // la voce corrispondente dall'indice invece di inserirla.
-        await ExecuteAsync(connection, $"""
+        await ExecuteAsync(connection, transaction, $"""
             CREATE TRIGGER "Expenses_Fts_ai" AFTER INSERT ON "Expenses" BEGIN
                 INSERT INTO "{FtsTableName}"(rowid, Title, Description)
                 VALUES (new.rowid, new."Title", COALESCE(new."Description", ''));
             END;
             """, cancellationToken).ConfigureAwait(false);
 
-        await ExecuteAsync(connection, $"""
+        await ExecuteAsync(connection, transaction, $"""
             CREATE TRIGGER "Expenses_Fts_ad" AFTER DELETE ON "Expenses" BEGIN
                 INSERT INTO "{FtsTableName}"("{FtsTableName}", rowid, Title, Description)
                 VALUES('delete', old.rowid, old."Title", COALESCE(old."Description", ''));
             END;
             """, cancellationToken).ConfigureAwait(false);
 
-        await ExecuteAsync(connection, $"""
+        await ExecuteAsync(connection, transaction, $"""
             CREATE TRIGGER "Expenses_Fts_au" AFTER UPDATE ON "Expenses" BEGIN
                 INSERT INTO "{FtsTableName}"("{FtsTableName}", rowid, Title, Description)
                 VALUES('delete', old.rowid, old."Title", COALESCE(old."Description", ''));
@@ -98,8 +110,11 @@ public static class ExpensesFtsSchemaInitializer
         // a questa, dove i trigger non erano ancora attivi al momento di quelle scritture.
         await ExecuteAsync(
             connection,
+            transaction,
             $"""INSERT INTO "{FtsTableName}"("{FtsTableName}") VALUES('rebuild');""",
             cancellationToken).ConfigureAwait(false);
+
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<bool> TableExistsAsync(DbConnection connection, CancellationToken cancellationToken)
@@ -116,10 +131,11 @@ public static class ExpensesFtsSchemaInitializer
         return Convert.ToInt64(result) > 0;
     }
 
-    private static async Task ExecuteAsync(DbConnection connection, string sql, CancellationToken cancellationToken)
+    private static async Task ExecuteAsync(DbConnection connection, DbTransaction transaction, string sql, CancellationToken cancellationToken)
     {
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
+        command.Transaction = transaction;
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 }

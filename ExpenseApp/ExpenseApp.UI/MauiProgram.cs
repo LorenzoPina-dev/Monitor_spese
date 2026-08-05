@@ -163,7 +163,26 @@ public static class MauiProgram
         // dello storico gia' presente al primo avvio dopo l'aggiornamento a questa versione
         // (vedi ExpensesFtsSchemaInitializer). Stessa motivazione di EnsureBudgetsTableExists
         // sopra: EnsureCreated() da solo non tocca lo schema di un DB gia' esistente.
-        ExpensesFtsSchemaInitializer.EnsureCreatedAsync(context).GetAwaiter().GetResult();
+        //
+        // NON DEVE MAI far crashare l'avvio dell'app: a differenza delle altre chiamate qui
+        // sopra (schema "core", indispensabile per qualunque funzionalita'), FTS5/il tokenizer
+        // trigram dipendono dalla libreria SQLite NATIVA della piattaforma corrente (vedi
+        // commento XML su ExpensesFtsSchemaInitializer) e potrebbero non essere disponibili
+        // su tutte le combinazioni piattaforma/versione. Se questa chiamata fallisce, la
+        // ricerca testuale restera' rotta (SearchService.BuildTextFilteredQuery fallira' a sua
+        // volta al primo utilizzo, ma quell'errore e' gia' intercettato dai try/catch dei
+        // ViewModel, mostrando un banner invece di un crash) — un degrado accettabile, MOLTO
+        // meglio di un'app che non si apre piu' per nessuno finche' il problema non e' risolto.
+        try
+        {
+            ExpensesFtsSchemaInitializer.EnsureCreatedAsync(context).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(
+                $"[ExpenseApp] Impossibile inizializzare l'indice di ricerca FTS5 (tokenizer trigram): {ex}. " +
+                "La ricerca testuale potrebbe non funzionare, il resto dell'app resta operativo.");
+        }
 
         SeedDefaultCategoriesIfEmpty(context);
     }

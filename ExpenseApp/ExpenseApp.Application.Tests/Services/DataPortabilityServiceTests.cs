@@ -89,12 +89,15 @@ public sealed class DataPortabilityServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ImportFromJsonAsync_WithDataAlreadyPresent_WipesExistingDataNotInTheImportedFile()
+    public async Task ImportFromJsonAsync_WithDataAlreadyPresent_ReplacesExpensesButLeavesCategoriesUntouched()
     {
         // _db contiene già _categoryA/_categoryB (da InitializeAsync) e la spesa aggiunta qui:
-        // dati che NON compariranno nel bundle importato sotto, quindi devono sparire del
-        // tutto dopo l'import, non restare accanto ai nuovi.
-        await _expenseService.AddExpenseAsync(new CreateExpenseRequest(999m, "Spesa da cancellare", null, new DateTime(2024, 1, 1), _categoryA.Id));
+        // la spesa NON compare nel bundle importato sotto, quindi deve sparire (sostituzione
+        // delle spese); _categoryA/_categoryB invece NON compaiono nel bundle e NON devono
+        // sparire: le Categorie non vengono mai toccate dall'import (vedi commento XML su
+        // ImportFromJsonAsync/ClearExpensesAsync — fix a seguito del bug segnalato: le
+        // categorie diventavano grigie/sparivano ad ogni reimport).
+        await _expenseService.AddExpenseAsync(new CreateExpenseRequest(999m, "Spesa da sostituire", null, new DateTime(2024, 1, 1), _categoryA.Id));
 
         var newCategory = Category.Create("Salute", "#FF5722", "medkit");
         var bundle = new ExportBundleDto(
@@ -113,13 +116,45 @@ public sealed class DataPortabilityServiceTests : IAsyncLifetime
         var result = await _sut.ImportFromJsonAsync(json);
 
         result.IsSuccess.Should().BeTrue();
+        result.Value!.CategoriesCreated.Should().Be(1); // solo "Salute", nuova
 
         await using var context = _db.CreateDbContext();
         var categoryNames = await context.Categories.Select(c => c.Name).ToListAsync();
         var expenseTitles = await context.Expenses.Select(e => e.Title).ToListAsync();
 
-        categoryNames.Should().BeEquivalentTo(new[] { "Salute" }); // Alimentari/Trasporti spariti
-        expenseTitles.Should().BeEquivalentTo(new[] { "Spesa nuova" }); // "Spesa da cancellare" sparita
+        // Le categorie preesistenti restano TUTTE, invariate, accanto a quella nuova importata.
+        categoryNames.Should().BeEquivalentTo(new[] { "Alimentari", "Trasporti", "Salute" });
+        // Le spese invece sono state sostituite: quella vecchia è sparita, resta solo quella importata.
+        expenseTitles.Should().BeEquivalentTo(new[] { "Spesa nuova" });
+
+        var unchangedCategoryA = await context.Categories.SingleAsync(c => c.Id == _categoryA.Id);
+        unchangedCategoryA.ColorHex.Should().Be("#4CAF50"); // colore originale, non sovrascritto
+    }
+
+    [Fact]
+    public async Task ImportExpensesFromCsvAsync_WithCategoryAlreadyExisting_ReusesItInsteadOfCreatingGrayDuplicate()
+    {
+        // FIX per il bug segnalato: reimportare un CSV ricreava SEMPRE le categorie citate
+        // per nome con un colore segnaposto grigio fisso ("#9E9E9E"), sovrascrivendo di fatto
+        // il colore reale scelto dall'utente per categorie già esistenti. Il dizionario di
+        // ImportExpensesFromCsvAsync ora parte precaricato dalle categorie del DB (per nome,
+        // case-insensitive): una categoria già presente va riusata così com'è.
+        const string csv = "Data,Titolo,Descrizione,Importo,Categoria\n" +
+                            "2025-06-05,Spesa test,,50,Alimentari\n"; // "Alimentari" = _categoryA, colore #4CAF50
+
+        var result = await _sut.ImportExpensesFromCsvAsync(csv);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.CategoriesCreated.Should().Be(0); // "Alimentari" esisteva già: nessuna categoria nuova
+
+        await using var context = _db.CreateDbContext();
+        var categories = await context.Categories.ToListAsync();
+
+        categories.Should().HaveCount(2); // _categoryA e _categoryB, nessun duplicato grigio
+        categories.Single(c => c.Name == "Alimentari").ColorHex.Should().Be("#4CAF50"); // colore originale invariato
+
+        var importedExpense = await context.Expenses.SingleAsync();
+        importedExpense.CategoryId.Should().Be(_categoryA.Id); // riusa la categoria esistente, non una nuova
     }
 
     [Fact]
